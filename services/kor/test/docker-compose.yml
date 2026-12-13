@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kor
+      POSTGRES_PASSWORD: kor-test-password
+      POSTGRES_DB: kor
+    volumes:
+      - kor_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kor -d kor"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  kor:
+    image: ${KOR_TEST_IMAGE:-omi-selfhost-kor:ci}
+    environment:
+      KORD_PG_DSN: postgres://kor:kor-test-password@postgres:5432/kor?sslmode=disable
+      KORD_LISTEN: 0.0.0.0:6565
+      KORD_METRICS: 127.0.0.1:6566
+      KORD_ALLOW_PUBLIC_BIND: "1"
+      KORD_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  kor_pgdata:

@@ -1,0 +1,8 @@
+FROM python:3.11-slim-bookworm
+
+RUN pip install --no-cache-dir google-cloud-firestore==2.20.2
+
+WORKDIR /probe
+COPY probe.py /probe/probe.py
+
+ENTRYPOINT ["python3", "/probe/probe.py"]

@@ -1,0 +1,250 @@
+diff --git a/internal/index/index.go b/internal/index/index.go
+index b9a52b1..4de148a 100644
+--- a/internal/index/index.go
++++ b/internal/index/index.go
+@@ -148,7 +148,7 @@ func (d Def) Keys(name string, fields map[string]*pb.Value) [][]byte {
+ 			var next [][]byte
+ 			seen := map[string]bool{}
+ 			for _, el := range arr.GetValues() {
+-				enc := value.AppendSortKey(nil, el)
++				enc := value.AppendSortKey(nil, value.TruncateForIndex(el))
+ 				if seen[string(enc)] {
+ 					continue
+ 				}
+@@ -164,6 +164,7 @@ func (d Def) Keys(name string, fields map[string]*pb.Value) [][]byte {
+ 			heads = next
+ 			continue
+ 		}
++		v = value.TruncateForIndex(v)
+ 		for i := range heads {
+ 			if f.Desc {
+ 				heads[i] = value.AppendSortKeyDesc(heads[i], v)
+diff --git a/internal/index/plan.go b/internal/index/plan.go
+index 4b762d8..d713528 100644
+--- a/internal/index/plan.go
++++ b/internal/index/plan.go
+@@ -83,6 +83,12 @@ func For(q *query.Query, defs []Def, ready map[int64]bool) (*Plan, bool) {
+ 	if !Eligible(q) {
+ 		return nil, false
+ 	}
++	if hasLongQueryValue(q) {
++		// Index keys keep only the first value.IndexValueLimit bytes of a string
++		// (as Firestore does); a filter or cursor value that long could match
++		// keys of documents that differ after the cut.
++		return nil, false
++	}
+ 	eq, _, in, _ := splitFilters(q)
+ 
+ 	for _, d := range defs {
+@@ -625,3 +631,34 @@ func scopeToParent(ranges []Range, p []byte) []Range {
+ 	}
+ 	return out
+ }
++
++// hasLongQueryValue reports whether any filter or cursor value of q holds a
++// string or bytes value of value.IndexValueLimit bytes or more.
++func hasLongQueryValue(q *query.Query) bool {
++	for _, c := range []*query.Cursor{q.Start, q.End} {
++		if c == nil {
++			continue
++		}
++		for _, v := range c.Values {
++			if value.HasLongIndexValue(v) {
++				return true
++			}
++		}
++	}
++	return filterHasLongValue(q.Where)
++}
++
++func filterHasLongValue(f *pb.StructuredQuery_Filter) bool {
++	if f == nil {
++		return false
++	}
++	if ff := f.GetFieldFilter(); ff != nil {
++		return value.HasLongIndexValue(ff.GetValue())
++	}
++	for _, sub := range f.GetCompositeFilter().GetFilters() {
++		if filterHasLongValue(sub) {
++			return true
++		}
++	}
++	return false
++}
+diff --git a/internal/store/index_longvalue_test.go b/internal/store/index_longvalue_test.go
+new file mode 100644
+index 0000000..eccade3
+--- /dev/null
++++ b/internal/store/index_longvalue_test.go
+@@ -0,0 +1,96 @@
++package store
++
++import (
++	"context"
++	"fmt"
++	"math/rand"
++	"strings"
++	"testing"
++
++	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
++
++	"github.com/omelas-tech/kor/internal/index"
++	"github.com/omelas-tech/kor/internal/value"
++)
++
++// Omi indexes conversations on `apps_results array-contains` (each element a map
++// holding an app's whole result text). A result of a few KB used to overflow
++// PostgreSQL's 2,704-byte btree row limit and fail the document write. Index
++// keys now keep the first value.IndexValueLimit bytes of a string, as Firestore
++// does, and queries whose own values are that long take the general path.
++func TestLongValuesIndexTruncatedAndQueriesStayExact(t *testing.T) {
++	s := openStore(t)
++	ctx := context.Background()
++
++	d := index.Def{CollectionID: "conversations", Fields: []index.Field{
++		{Path: "apps_results", Contains: true}, {Path: "status"}, {Path: "created_at", Desc: true},
++	}}
++	defs := []index.Def{d}
++	if err := s.SetIndexes(ctx, defs); err != nil {
++		t.Fatal(err)
++	}
++	arr := func(vs ...*pb.Value) *pb.Value {
++		return &pb.Value{ValueType: &pb.Value_ArrayValue{ArrayValue: &pb.ArrayValue{Values: vs}}}
++	}
++	result := func(app, content string) *pb.Value {
++		return &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{Fields: map[string]*pb.Value{
++			"app_id": sval(app), "content": sval(content)}}}}
++	}
++	// Incompressible text: PostgreSQL compresses index rows, so a repetitive string
++	// would fit and hide the failure real result text produces.
++	rng := rand.New(rand.NewSource(83))
++	var sb strings.Builder
++	for sb.Len() < 2970 {
++		sb.WriteByte(byte('a' + rng.Intn(26)))
++	}
++	long := sb.String()
++	longOther := long[:value.IndexValueLimit] + "a different ending"
++	docs := []map[string]*pb.Value{
++		{"apps_results": arr(result("insights", "short")), "status": sval("completed"), "created_at": ival(1)},
++		{"apps_results": arr(result("elite", long)), "status": sval("completed"), "created_at": ival(2)},
++		{"apps_results": arr(result("elite", longOther)), "status": sval("completed"), "created_at": ival(3)},
++		{"apps_results": arr(result("elite", long), result("insights", "short")), "status": sval("completed"), "created_at": ival(4)},
++	}
++	for i, doc := range docs {
++		// Before the cut this write failed with SQLSTATE 54000.
++		setDoc(t, s, fmt.Sprintf("%s/conversations/c%02d", idxParent, i), doc)
++	}
++	if _, err := s.BackfillIndex(ctx, d); err != nil {
++		t.Fatal(err)
++	}
++
++	for _, k := range d.Keys(idxParent+"/conversations/c01", docs[1]) {
++		if len(k) > 2000 {
++			t.Fatalf("index key is %d bytes; a long value must be cut to %d", len(k), value.IndexValueLimit)
++		}
++	}
++
++	where := func(v *pb.Value) *pb.StructuredQuery_Filter {
++		return &pb.StructuredQuery_Filter{FilterType: &pb.StructuredQuery_Filter_CompositeFilter{
++			CompositeFilter: &pb.StructuredQuery_CompositeFilter{
++				Op: pb.StructuredQuery_CompositeFilter_AND,
++				Filters: []*pb.StructuredQuery_Filter{
++					cmpFilter("apps_results", pb.StructuredQuery_FieldFilter_ARRAY_CONTAINS, v),
++					eqFilter("status", sval("completed")),
++				}}}}
++	}
++	order := []*pb.StructuredQuery_Order{orderBy("created_at", pb.StructuredQuery_DESCENDING)}
++
++	// A short value is served by the index and agrees with the general path.
++	bothWays(t, s, defs, mkQuery(t, &pb.StructuredQuery{
++		From: from("conversations"), Where: where(result("insights", "short")), OrderBy: order}))
++
++	// A long value shares its first 1,500 bytes with longOther: the index would
++	// match both, so the planner must decline, and the general path returns
++	// exactly the documents holding the full value.
++	q := mkQuery(t, &pb.StructuredQuery{
++		From: from("conversations"), Where: where(result("elite", long)), OrderBy: order})
++	if _, ok := index.For(q, defs, s.indexes.readySet()); ok {
++		t.Fatal("planner must decline a query whose value exceeds the index cut")
++	}
++	got := runNames(t, s, q)
++	want := []string{idxParent + "/conversations/c03", idxParent + "/conversations/c01"}
++	if fmt.Sprint(got) != fmt.Sprint(want) {
++		t.Fatalf("long-value query: got %v, want %v", got, want)
++	}
++}
+diff --git a/internal/value/indexlimit.go b/internal/value/indexlimit.go
+new file mode 100644
+index 0000000..44473aa
+--- /dev/null
++++ b/internal/value/indexlimit.go
+@@ -0,0 +1,69 @@
++package value
++
++import pb "cloud.google.com/go/firestore/apiv1/firestorepb"
++
++// IndexValueLimit is how many bytes of a string or bytes value an index keeps.
++//
++// Firestore considers only the first 1,500 bytes of a string or bytes value
++// when indexing and querying it. Kor indexes whole values by default, and a
++// long one (an app result of a few KB inside an array-contains entry) overflows
++// PostgreSQL's btree row limit of 2,704 bytes, which fails the document write
++// (SQLSTATE 54000). Truncating index keys the same way Firestore does keeps
++// every entry small and keeps index order equal to Firestore's.
++const IndexValueLimit = 1500
++
++// TruncateForIndex returns v with every string and bytes value longer than
++// IndexValueLimit cut to that length, recursing into arrays and maps. v itself
++// is returned (not copied) when nothing needs cutting.
++func TruncateForIndex(v *pb.Value) *pb.Value {
++	if !HasLongIndexValue(v) {
++		return v
++	}
++	switch t := v.GetValueType().(type) {
++	case *pb.Value_StringValue:
++		return &pb.Value{ValueType: &pb.Value_StringValue{StringValue: t.StringValue[:IndexValueLimit]}}
++	case *pb.Value_BytesValue:
++		return &pb.Value{ValueType: &pb.Value_BytesValue{BytesValue: t.BytesValue[:IndexValueLimit]}}
++	case *pb.Value_ArrayValue:
++		in := t.ArrayValue.GetValues()
++		out := make([]*pb.Value, len(in))
++		for i, el := range in {
++			out[i] = TruncateForIndex(el)
++		}
++		return &pb.Value{ValueType: &pb.Value_ArrayValue{ArrayValue: &pb.ArrayValue{Values: out}}}
++	case *pb.Value_MapValue:
++		in := t.MapValue.GetFields()
++		out := make(map[string]*pb.Value, len(in))
++		for k, el := range in {
++			out[k] = TruncateForIndex(el)
++		}
++		return &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{Fields: out}}}
++	}
++	return v
++}
++
++// HasLongIndexValue reports whether v holds a string or bytes value of at
++// least IndexValueLimit bytes. A query comparing against such a value cannot be
++// answered from truncated index keys without false matches, so the planner
++// sends it down the general (scan and match) path instead.
++func HasLongIndexValue(v *pb.Value) bool {
++	switch t := v.GetValueType().(type) {
++	case *pb.Value_StringValue:
++		return len(t.StringValue) >= IndexValueLimit
++	case *pb.Value_BytesValue:
++		return len(t.BytesValue) >= IndexValueLimit
++	case *pb.Value_ArrayValue:
++		for _, el := range t.ArrayValue.GetValues() {
++			if HasLongIndexValue(el) {
++				return true
++			}
++		}
++	case *pb.Value_MapValue:
++		for _, el := range t.MapValue.GetFields() {
++			if HasLongIndexValue(el) {
++				return true
++			}
++		}
++	}
++	return false
++}

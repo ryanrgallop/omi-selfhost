@@ -1,0 +1,854 @@
+diff --git a/e2e/txnquery_test.go b/e2e/txnquery_test.go
+new file mode 100644
+index 0000000..96d25bb
+--- /dev/null
++++ b/e2e/txnquery_test.go
+@@ -0,0 +1,221 @@
++package e2e
++
++import (
++	"context"
++	"fmt"
++	"sync"
++	"testing"
++
++	"cloud.google.com/go/firestore"
++	firestorepb "cloud.google.com/go/firestore/apiv1/firestorepb"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++// Queries and aggregations inside transactions, through the real Go SDK.
++func TestSDKQueriesInTransactions(t *testing.T) {
++	startKord(t)
++	client := newClient(t)
++	ctx := context.Background()
++
++	// Claim-the-oldest-pending-job: the shape Omi uses for job queues. Every
++	// job must be claimed exactly once however many workers race for them.
++	t.Run("concurrent claim via query claims each job once", func(t *testing.T) {
++		jobs := client.Collection("users").Doc("u1").Collection("jobs")
++		const n = 12
++		for i := 0; i < n; i++ {
++			if _, err := jobs.Doc(fmt.Sprintf("j%02d", i)).Set(ctx, map[string]any{"state": "pending", "at": int64(i)}); err != nil {
++				t.Fatal(err)
++			}
++		}
++		var mu sync.Mutex
++		claimed := map[string]int{}
++		var wg sync.WaitGroup
++		errs := make(chan error, n)
++		for w := 0; w < n; w++ {
++			wg.Add(1)
++			go func() {
++				defer wg.Done()
++				var got string
++				err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
++					got = ""
++					docs, err := tx.Documents(jobs.Where("state", "==", "pending").OrderBy("at", firestore.Asc).Limit(1)).GetAll()
++					if err != nil || len(docs) == 0 {
++						return err
++					}
++					got = docs[0].Ref.ID
++					return tx.Update(docs[0].Ref, []firestore.Update{{Path: "state", Value: "claimed"}})
++				}, firestore.MaxAttempts(50))
++				mu.Lock()
++				claimed[got]++
++				mu.Unlock()
++				errs <- err
++			}()
++		}
++		wg.Wait()
++		close(errs)
++		for err := range errs {
++			if err != nil {
++				t.Fatalf("transaction failed: %v", err)
++			}
++		}
++		for i := 0; i < n; i++ {
++			id := fmt.Sprintf("j%02d", i)
++			if claimed[id] != 1 {
++				t.Fatalf("job %s claimed %d times (claims: %v)", id, claimed[id], claimed)
++			}
++		}
++	})
++
++	// A document that starts matching after the query ran (a phantom) must
++	// abort the commit; the SDK then retries and sees it.
++	t.Run("phantom insert aborts and retries", func(t *testing.T) {
++		col := client.Collection("users").Doc("u2").Collection("items")
++		if _, err := col.Doc("a").Set(ctx, map[string]any{"k": "x"}); err != nil {
++			t.Fatal(err)
++		}
++		attempts := 0
++		var seen int
++		err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
++			attempts++
++			docs, err := tx.Documents(col.Where("k", "==", "x")).GetAll()
++			if err != nil {
++				return err
++			}
++			seen = len(docs)
++			if attempts == 1 {
++				// Another client inserts a matching document mid-transaction.
++				if _, err := col.Doc("b").Set(context.Background(), map[string]any{"k": "x"}); err != nil {
++					return err
++				}
++			}
++			return tx.Set(client.Collection("summaries").Doc("u2"), map[string]any{"n": int64(len(docs))})
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if attempts != 2 || seen != 2 {
++			t.Fatalf("attempts=%d seen=%d, want a retry that sees 2 documents", attempts, seen)
++		}
++	})
++
++	t.Run("unrelated writes do not abort", func(t *testing.T) {
++		col := client.Collection("users").Doc("u3").Collection("items")
++		if _, err := col.Doc("a").Set(ctx, map[string]any{"k": "x"}); err != nil {
++			t.Fatal(err)
++		}
++		attempts := 0
++		err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
++			attempts++
++			if _, err := tx.Documents(col.Where("k", "==", "x")).GetAll(); err != nil {
++				return err
++			}
++			// Same collection, but not matching; and another user's collection.
++			if _, err := col.Doc("z").Set(context.Background(), map[string]any{"k": "y"}); err != nil {
++				return err
++			}
++			if _, err := client.Collection("users").Doc("u4").Collection("items").Doc("a").Set(context.Background(), map[string]any{"k": "x"}); err != nil {
++				return err
++			}
++			return tx.Set(col.Doc("a"), map[string]any{"k": "x", "seen": true})
++		})
++		if err != nil || attempts != 1 {
++			t.Fatalf("err=%v attempts=%d, want one clean attempt", err, attempts)
++		}
++	})
++
++	t.Run("aggregation in a transaction validates", func(t *testing.T) {
++		col := client.Collection("users").Doc("u5").Collection("holds")
++		for i, v := range []int64{3, 4} {
++			if _, err := col.Doc(fmt.Sprintf("h%d", i)).Set(ctx, map[string]any{"seconds": v}); err != nil {
++				t.Fatal(err)
++			}
++		}
++		attempts := 0
++		var total any
++		err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
++			attempts++
++			res, err := col.NewAggregationQuery().WithSum("seconds", "s").WithCount("c").Transaction(tx).Get(ctx)
++			if err != nil {
++				return err
++			}
++			total = res["s"]
++			if attempts == 1 {
++				if _, err := col.Doc("h9").Set(context.Background(), map[string]any{"seconds": int64(10)}); err != nil {
++					return err
++				}
++			}
++			return tx.Set(client.Collection("totals").Doc("u5"), map[string]any{"s": protoText(res["s"])})
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if attempts != 2 || protoText(total) != "int 17" {
++			t.Fatalf("attempts=%d total=%v, want a retry that sums to 17", attempts, total)
++		}
++	})
++}
++
++func TestSDKSumAndAvg(t *testing.T) {
++	startKord(t)
++	client := newClient(t)
++	ctx := context.Background()
++	col := client.Collection("agg")
++	docs := []map[string]any{
++		{"v": int64(2), "w": 1.5},
++		{"v": int64(5), "w": "not a number"},
++		{"v": 0.5},
++		{"other": true},
++	}
++	for i, d := range docs {
++		if _, err := col.Doc(fmt.Sprintf("d%d", i)).Set(ctx, d); err != nil {
++			t.Fatal(err)
++		}
++	}
++	res, err := col.NewAggregationQuery().
++		WithSum("v", "sv").WithAvg("v", "av").WithSum("w", "sw").WithAvg("missing", "am").
++		WithCount("c").Get(ctx)
++	if err != nil {
++		if status.Code(err) == codes.Unimplemented {
++			t.Fatalf("sum/avg unimplemented: %v", err)
++		}
++		t.Fatal(err)
++	}
++	check := func(alias, want string) {
++		t.Helper()
++		if got := protoText(res[alias]); got != want {
++			t.Errorf("%s = %s, want %s", alias, got, want)
++		}
++	}
++	check("sv", "double 7.5") // mixed int + double: double
++	check("av", "double 2.5") // (2+5+0.5)/3
++	check("sw", "double 1.5") // non-numeric ignored
++	check("am", "null")       // nothing to average: null
++	check("c", "int 4")
++
++	q := col.Where("v", ">", 1)
++	ints, err := q.NewAggregationQuery().WithSum("v", "s").Get(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := protoText(ints["s"]); got != "int 7" {
++		t.Errorf("integer sum = %s, want int 7", got)
++	}
++}
++
++// protoText renders an aggregation value; the Go SDK returns raw protos.
++func protoText(v any) string {
++	p, ok := v.(*firestorepb.Value)
++	if !ok {
++		return fmt.Sprintf("%T %v", v, v)
++	}
++	switch t := p.GetValueType().(type) {
++	case *firestorepb.Value_IntegerValue:
++		return fmt.Sprintf("int %d", t.IntegerValue)
++	case *firestorepb.Value_DoubleValue:
++		return fmt.Sprintf("double %g", t.DoubleValue)
++	case *firestorepb.Value_NullValue:
++		return "null"
++	}
++	return p.String()
++}
+diff --git a/internal/rpc/server.go b/internal/rpc/server.go
+index 78a3e68..7ec324f 100644
+--- a/internal/rpc/server.go
++++ b/internal/rpc/server.go
+@@ -68,73 +68,82 @@ func (s *Server) Rollback(ctx context.Context, req *pb.RollbackRequest) (*emptyp
+ 	return &emptypb.Empty{}, nil
+ }
+ 
+-// RunQuery executes a structured query and streams results.
++// RunQuery executes a structured query and streams results. Inside a
++// transaction the result is recorded and re-validated at commit.
+ func (s *Server) RunQuery(req *pb.RunQueryRequest, stream pb.Firestore_RunQueryServer) error {
+-	if req.GetTransaction() != nil || req.GetNewTransaction() != nil || req.GetReadTime() != nil {
+-		// Point-read transactions only, by design — see internal/store/txn.go.
+-		return status.Error(codes.Unimplemented, "kor: queries inside transactions are not supported")
++	if req.GetReadTime() != nil {
++		return status.Error(codes.Unimplemented, "kor: read-time reads not implemented yet")
+ 	}
+ 	q, err := query.Parse(req.GetParent(), req.GetStructuredQuery())
+ 	if err != nil {
+ 		return err
+ 	}
++	txnID := req.GetTransaction()
++	var newTxn []byte
++	if req.GetNewTransaction() != nil {
++		newTxn = s.store.BeginTxn()
++		txnID = newTxn
++	}
+ 	readTime := timestamppb.New(time.Now().UTC().Truncate(time.Microsecond))
+ 	sent := 0
+-	err = s.store.RunQuery(stream.Context(), q, func(doc *store.Doc) error {
++	send := func(doc *store.Doc) error {
+ 		d, err := docProto(doc)
+ 		if err != nil {
+ 			return err
+ 		}
+ 		d.Fields = q.ApplyProjection(d.Fields)
++		resp := &pb.RunQueryResponse{Document: d, ReadTime: readTime}
++		if sent == 0 {
++			resp.Transaction = newTxn
++		}
+ 		sent++
+-		return stream.Send(&pb.RunQueryResponse{Document: d, ReadTime: readTime})
+-	})
++		return stream.Send(resp)
++	}
++	if len(txnID) > 0 {
++		err = s.store.RunTxnQuery(stream.Context(), txnID, q, send)
++	} else {
++		err = s.store.RunQuery(stream.Context(), q, send)
++	}
+ 	if err != nil {
+ 		return err
+ 	}
+ 	if sent == 0 {
+ 		// Empty result: a document-less response carries the read time.
+-		return stream.Send(&pb.RunQueryResponse{ReadTime: readTime})
++		return stream.Send(&pb.RunQueryResponse{ReadTime: readTime, Transaction: newTxn})
+ 	}
+ 	return nil
+ }
+ 
+-// RunAggregationQuery supports count() (with up_to); sum/avg return
+-// UNIMPLEMENTED until a consumer exists.
++// RunAggregationQuery supports count() (with up_to), sum() and avg(), inside
++// or outside a transaction.
+ func (s *Server) RunAggregationQuery(req *pb.RunAggregationQueryRequest, stream pb.Firestore_RunAggregationQueryServer) error {
+-	if req.GetTransaction() != nil || req.GetNewTransaction() != nil || req.GetReadTime() != nil {
+-		return status.Error(codes.Unimplemented, "kor: aggregations inside transactions are not supported")
++	if req.GetReadTime() != nil {
++		return status.Error(codes.Unimplemented, "kor: read-time reads not implemented yet")
+ 	}
+ 	saq := req.GetStructuredAggregationQuery()
+ 	q, err := query.Parse(req.GetParent(), saq.GetStructuredQuery())
+ 	if err != nil {
+ 		return err
+ 	}
+-	var upTo int64
+-	aliases := make([]string, 0, len(saq.GetAggregations()))
+-	for _, agg := range saq.GetAggregations() {
+-		c, ok := agg.GetOperator().(*pb.StructuredAggregationQuery_Aggregation_Count_)
+-		if !ok {
+-			return status.Error(codes.Unimplemented, "kor: only count() aggregations are implemented")
+-		}
+-		aliases = append(aliases, agg.GetAlias())
+-		if v := c.Count.GetUpTo(); v != nil {
+-			if upTo == 0 || v.GetValue() > upTo {
+-				upTo = v.GetValue()
+-			}
+-		}
++	txnID := req.GetTransaction()
++	var newTxn []byte
++	if req.GetNewTransaction() != nil {
++		newTxn = s.store.BeginTxn()
++		txnID = newTxn
++	}
++	var fields map[string]*pb.Value
++	if len(txnID) > 0 {
++		fields, err = s.store.TxnAggregate(stream.Context(), txnID, q, saq.GetAggregations())
++	} else {
++		fields, err = s.store.Aggregate(stream.Context(), q, saq.GetAggregations())
+ 	}
+-	n, err := s.store.RunCount(stream.Context(), q, upTo)
+ 	if err != nil {
+ 		return err
+ 	}
+-	fields := map[string]*pb.Value{}
+-	for _, alias := range aliases {
+-		fields[alias] = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: n}}
+-	}
+ 	return stream.Send(&pb.RunAggregationQueryResponse{
+-		Result:   &pb.AggregationResult{AggregateFields: fields},
+-		ReadTime: timestamppb.New(time.Now().UTC().Truncate(time.Microsecond)),
++		Result:      &pb.AggregationResult{AggregateFields: fields},
++		Transaction: newTxn,
++		ReadTime:    timestamppb.New(time.Now().UTC().Truncate(time.Microsecond)),
+ 	})
+ }
+ 
+diff --git a/internal/store/changelog_test.go b/internal/store/changelog_test.go
+index 56d0f56..f8ce068 100644
+--- a/internal/store/changelog_test.go
++++ b/internal/store/changelog_test.go
+@@ -17,7 +17,7 @@ func TestChangelogRecordsWritesAndDeletes(t *testing.T) {
+ 	setDoc(t, s, idxParent+"/posts/b", map[string]*pb.Value{"v": ival(2)})
+ 	if _, _, err := s.applyCommit(ctx, []*pb.Write{
+ 		{Operation: &pb.Write_Delete{Delete: idxParent + "/posts/a"}},
+-	}, nil, nil); err != nil {
++	}, nil, nil, nil); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 
+diff --git a/internal/store/query.go b/internal/store/query.go
+index 5f2f7f6..c95951b 100644
+--- a/internal/store/query.go
++++ b/internal/store/query.go
+@@ -101,7 +101,7 @@ func (s *Store) runNameOrdered(ctx context.Context, q *query.Query, where string
+ 		sql += fmt.Sprintf(" LIMIT %d", q.Limit)
+ 	}
+ 
+-	rows, err := s.Pool.Query(ctx, sql, args...)
++	rows, err := s.db(ctx).Query(ctx, sql, args...)
+ 	if err != nil {
+ 		return fmt.Errorf("store: query: %w", err)
+ 	}
+@@ -143,7 +143,7 @@ func (s *Store) runNameOrdered(ctx context.Context, q *query.Query, where string
+ // index_entries execution replaces this for hot query shapes later; the
+ // semantics here are the reference implementation.
+ func (s *Store) runGeneral(ctx context.Context, q *query.Query, where string, args []any, yield func(*Doc) error) error {
+-	rows, err := s.Pool.Query(ctx,
++	rows, err := s.db(ctx).Query(ctx,
+ 		`SELECT name, data, create_time, update_time FROM documents WHERE `+where, args...)
+ 	if err != nil {
+ 		return fmt.Errorf("store: query: %w", err)
+@@ -204,7 +204,7 @@ func (s *Store) RunCount(ctx context.Context, q *query.Query, upTo int64) (int64
+ 	if q.Where == nil && q.Start == nil && q.End == nil && q.Offset == 0 {
+ 		where, args := s.baseConditions(q)
+ 		var n int64
+-		if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM documents WHERE `+where, args...).Scan(&n); err != nil {
++		if err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM documents WHERE `+where, args...).Scan(&n); err != nil {
+ 			return 0, fmt.Errorf("store: count: %w", err)
+ 		}
+ 		if q.Limit >= 0 && n > int64(q.Limit) {
+@@ -500,7 +500,7 @@ func (s *Store) scanRange(ctx context.Context, plan *index.Plan, r index.Range,
+ 		sql += fmt.Sprintf(" OFFSET $%d", len(args))
+ 	}
+ 
+-	rows, err := s.Pool.Query(ctx, sql, args...)
++	rows, err := s.db(ctx).Query(ctx, sql, args...)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("store: index scan: %w", err)
+ 	}
+diff --git a/internal/store/store.go b/internal/store/store.go
+index 6adea6b..9d6a35c 100644
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -155,7 +155,7 @@ func (s *Store) GetDocuments(ctx context.Context, names []string) (map[string]*D
+ 	if len(names) == 0 {
+ 		return map[string]*Doc{}, nil
+ 	}
+-	rows, err := s.Pool.Query(ctx,
++	rows, err := s.db(ctx).Query(ctx,
+ 		`SELECT name, data, create_time, update_time FROM documents WHERE name = ANY($1)`, names)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("store: get documents: %w", err)
+@@ -190,13 +190,13 @@ func scanDocs(rows pgx.Rows) (map[string]*Doc, error) {
+ // observe the effects of earlier ones (required by SDKs that pair an update
+ // with a separate transform write for the same document).
+ func (s *Store) Commit(ctx context.Context, ws []*pb.Write) ([]*pb.WriteResult, time.Time, error) {
+-	return s.applyCommit(ctx, ws, nil, nil)
++	return s.applyCommit(ctx, ws, nil, nil, nil)
+ }
+ 
+ // applyCommit is the shared core of Commit and CommitTxn: lock the union of
+ // write targets and extraLocks in canonical order, verify recorded read
+ // versions (ABORTED on drift), apply writes, persist.
+-func (s *Store) applyCommit(ctx context.Context, ws []*pb.Write, extraLocks []string, verify map[string]time.Time) ([]*pb.WriteResult, time.Time, error) {
++func (s *Store) applyCommit(ctx context.Context, ws []*pb.Write, extraLocks []string, verify map[string]time.Time, queries []recordedQuery) ([]*pb.WriteResult, time.Time, error) {
+ 	commitTime := time.Now().UTC().Truncate(time.Microsecond)
+ 
+ 	// Collect and lock target documents in canonical order (deadlock safety).
+@@ -231,6 +231,11 @@ func (s *Store) applyCommit(ctx context.Context, ws []*pb.Write, extraLocks []st
+ 	}
+ 	defer func() { _ = tx.Rollback(ctx) }()
+ 
++	// Collection locks come first, in every commit, so the lock order is global.
++	if err := lockCollections(ctx, tx, paths, queries); err != nil {
++		return nil, time.Time{}, err
++	}
++
+ 	// Row locks (FOR UPDATE) cannot cover documents that do not exist yet, so
+ 	// concurrent creates of the same name would race past version checks and
+ 	// preconditions. Transaction-scoped advisory locks on the (sorted) name
+@@ -265,6 +270,9 @@ func (s *Store) applyCommit(ctx context.Context, ws []*pb.Write, extraLocks []st
+ 				"transaction contention on %s: read version %v, current %v", name, want, current)
+ 		}
+ 	}
++	if err := validateQueries(ctx, tx, queries); err != nil {
++		return nil, time.Time{}, err
++	}
+ 	for _, name := range targets {
+ 		if doc, ok := existing[name]; ok {
+ 			states[name] = &writes.DocState{
+diff --git a/internal/store/txn.go b/internal/store/txn.go
+index 12b31f1..0977e41 100644
+--- a/internal/store/txn.go
++++ b/internal/store/txn.go
+@@ -17,12 +17,13 @@ import (
+ // re-locks every read and written document with SELECT ... FOR UPDATE,
+ // verifies the recorded versions are unchanged, and applies the writes — or
+ // returns ABORTED so the SDK's RunTransaction retries. This is serializable
+-// for point-read transactions; queries inside transactions are rejected
+-// upstream until predicate validation exists.
++// for point reads; queries and aggregations are re-run under collection locks
++// at commit (see txnquery.go).
+ const txnTTL = 5 * time.Minute
+ 
+ type txnEntry struct {
+ 	reads   map[string]time.Time // doc name -> update_time at read (zero = missing)
++	queries []recordedQuery      // queries and aggregations to re-validate at commit
+ 	created time.Time
+ }
+ 
+@@ -106,5 +107,5 @@ func (s *Store) CommitTxn(ctx context.Context, id []byte, ws []*pb.Write) ([]*pb
+ 	for name := range e.reads {
+ 		extraLocks = append(extraLocks, name)
+ 	}
+-	return s.applyCommit(ctx, ws, extraLocks, e.reads)
++	return s.applyCommit(ctx, ws, extraLocks, e.reads, e.queries)
+ }
+diff --git a/internal/store/txnquery.go b/internal/store/txnquery.go
+new file mode 100644
+index 0000000..9c4b71f
+--- /dev/null
++++ b/internal/store/txnquery.go
+@@ -0,0 +1,371 @@
++package store
++
++import (
++	"context"
++	"fmt"
++	"math"
++	"sort"
++	"strings"
++	"time"
++
++	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
++	"github.com/jackc/pgx/v5"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/proto"
++
++	"github.com/omelas-tech/kor/internal/query"
++	"github.com/omelas-tech/kor/internal/value"
++)
++
++// Queries and aggregations inside transactions.
++//
++// Kor's transactions are optimistic: reads are served at latest-committed state
++// and validated at commit. Point reads validate by document version. A query
++// also has to catch phantoms — a document that starts or stops matching after
++// the read — so each transactional query is recorded with a fingerprint of what
++// it returned, and at commit it is re-run and compared.
++//
++// The re-run is only meaningful if nothing can change the queried collection
++// between the re-run and the commit. So every commit takes a collection lock per
++// collection it writes (shared: writers do not block each other), and a commit
++// that validates queries takes the lock of each queried collection exclusively
++// before re-running them. Writers that committed earlier are visible to the
++// re-run; writers that have not are blocked until this commit finishes. The
++// result is serializable for queries, as Firestore's own transactions are.
++
++// collLockSpace is the first key of the two-key advisory lock form, which is a
++// separate key space from the single-key document locks.
++const collLockSpace = 0x4B6F72 // "Kor"
++
++// recordedQuery is a transactional query or aggregation and what it returned.
++type recordedQuery struct {
++	lock        string // collection lock key
++	fingerprint string
++	rerun       func(context.Context) (string, error)
++}
++
++func collLockKey(q *query.Query) string {
++	if q.AllDescendants {
++		return "group:" + q.CollectionID
++	}
++	return "coll:" + q.Parent + "/" + q.CollectionID
++}
++
++// writeLockKeys returns the collection locks a write to name must hold shared:
++// its own collection, and the collection group it belongs to.
++func writeLockKeys(p DocPath) []string {
++	return []string{"coll:" + p.ParentPath + "/" + p.CollectionID, "group:" + p.CollectionID}
++}
++
++func (r *txnRegistry) recordQuery(id []byte, rq recordedQuery) error {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	e, ok := r.m[string(id)]
++	if !ok {
++		return status.Error(codes.InvalidArgument, "unknown or expired transaction")
++	}
++	e.queries = append(e.queries, rq)
++	return nil
++}
++
++func docsFingerprint(docs []*Doc) string {
++	var b strings.Builder
++	for _, d := range docs {
++		b.WriteString(d.Name)
++		b.WriteByte(0)
++		b.WriteString(d.UpdateTime.Format(time.RFC3339Nano))
++		b.WriteByte(0)
++	}
++	return b.String()
++}
++
++func (s *Store) collectQuery(ctx context.Context, q *query.Query) ([]*Doc, error) {
++	var docs []*Doc
++	err := s.RunQuery(ctx, q, func(d *Doc) error {
++		docs = append(docs, d)
++		return nil
++	})
++	return docs, err
++}
++
++// RunTxnQuery runs q inside transaction id: the result is recorded for
++// commit-time validation (and each document's version as a point read), then
++// yielded.
++func (s *Store) RunTxnQuery(ctx context.Context, id []byte, q *query.Query, yield func(*Doc) error) error {
++	docs, err := s.collectQuery(ctx, q)
++	if err != nil {
++		return err
++	}
++	reads := make(map[string]time.Time, len(docs))
++	for _, d := range docs {
++		reads[d.Name] = d.UpdateTime
++	}
++	if err := s.txns.record(id, reads); err != nil {
++		return err
++	}
++	rq := recordedQuery{
++		lock:        collLockKey(q),
++		fingerprint: docsFingerprint(docs),
++		rerun: func(ctx context.Context) (string, error) {
++			docs, err := s.collectQuery(ctx, q)
++			return docsFingerprint(docs), err
++		},
++	}
++	if err := s.txns.recordQuery(id, rq); err != nil {
++		return err
++	}
++	for _, d := range docs {
++		if err := yield(d); err != nil {
++			if err == ErrStop {
++				return nil
++			}
++			return err
++		}
++	}
++	return nil
++}
++
++// Aggregate computes count / sum / avg aggregations over q, keyed by alias.
++//
++// Semantics follow Firestore: sum and avg consider only numeric values (other
++// types and missing fields are ignored); sum stays an integer while every
++// summed value is an integer and it does not overflow, otherwise it is a
++// double; sum of nothing is integer 0; avg is always a double, or null when
++// there is nothing to average. count's up_to caps that count only.
++func (s *Store) Aggregate(ctx context.Context, q *query.Query, aggs []*pb.StructuredAggregationQuery_Aggregation) (map[string]*pb.Value, error) {
++	out := make(map[string]*pb.Value, len(aggs))
++	countsOnly := true
++	for _, a := range aggs {
++		if a.GetCount() == nil {
++			countsOnly = false
++		}
++	}
++	if countsOnly {
++		for _, a := range aggs {
++			var upTo int64
++			if v := a.GetCount().GetUpTo(); v != nil {
++				upTo = v.GetValue()
++			}
++			n, err := s.RunCount(ctx, q, upTo)
++			if err != nil {
++				return nil, err
++			}
++			out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: n}}
++		}
++		return out, nil
++	}
++
++	type acc struct {
++		count       int64
++		intSum      int64
++		floatSum    float64
++		allInt      bool
++		numeric     int64
++		path        value.FieldPath
++		isSum, isAv bool
++		upTo        int64
++	}
++	accs := make([]*acc, len(aggs))
++	for i, a := range aggs {
++		ac := &acc{allInt: true}
++		switch op := a.GetOperator().(type) {
++		case *pb.StructuredAggregationQuery_Aggregation_Count_:
++			if v := op.Count.GetUpTo(); v != nil {
++				ac.upTo = v.GetValue()
++			}
++		case *pb.StructuredAggregationQuery_Aggregation_Sum_:
++			fp, err := value.ParseFieldPath(op.Sum.GetField().GetFieldPath())
++			if err != nil {
++				return nil, status.Errorf(codes.InvalidArgument, "sum field: %v", err)
++			}
++			ac.path, ac.isSum = fp, true
++		case *pb.StructuredAggregationQuery_Aggregation_Avg_:
++			fp, err := value.ParseFieldPath(op.Avg.GetField().GetFieldPath())
++			if err != nil {
++				return nil, status.Errorf(codes.InvalidArgument, "avg field: %v", err)
++			}
++			ac.path, ac.isAv = fp, true
++		default:
++			return nil, status.Error(codes.InvalidArgument, "unknown aggregation operator")
++		}
++		accs[i] = ac
++	}
++	err := s.RunQuery(ctx, q, func(d *Doc) error {
++		for _, ac := range accs {
++			if !ac.isSum && !ac.isAv {
++				ac.count++
++				continue
++			}
++			v, ok := value.GetField(d.Fields, ac.path)
++			if !ok || v == nil {
++				continue
++			}
++			switch t := v.GetValueType().(type) {
++			case *pb.Value_IntegerValue:
++				ac.numeric++
++				ac.floatSum += float64(t.IntegerValue)
++				if ac.allInt {
++					sum := ac.intSum + t.IntegerValue
++					if (t.IntegerValue > 0 && sum < ac.intSum) || (t.IntegerValue < 0 && sum > ac.intSum) {
++						ac.allInt = false // overflow: fall back to double
++					} else {
++						ac.intSum = sum
++					}
++				}
++			case *pb.Value_DoubleValue:
++				ac.numeric++
++				ac.floatSum += t.DoubleValue
++				ac.allInt = false
++			}
++		}
++		return nil
++	})
++	if err != nil {
++		return nil, err
++	}
++	for i, a := range aggs {
++		ac := accs[i]
++		switch {
++		case ac.isSum:
++			if ac.allInt {
++				out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: ac.intSum}}
++			} else {
++				out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: ac.floatSum}}
++			}
++		case ac.isAv:
++			if ac.numeric == 0 {
++				out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_NullValue{}}
++			} else {
++				out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: ac.floatSum / float64(ac.numeric)}}
++			}
++		default:
++			n := ac.count
++			if ac.upTo > 0 && n > ac.upTo {
++				n = ac.upTo
++			}
++			out[a.GetAlias()] = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: n}}
++		}
++	}
++	return out, nil
++}
++
++func aggFingerprint(m map[string]*pb.Value) (string, error) {
++	keys := make([]string, 0, len(m))
++	for k := range m {
++		keys = append(keys, k)
++	}
++	sort.Strings(keys)
++	var b strings.Builder
++	for _, k := range keys {
++		v := m[k]
++		if d, ok := v.GetValueType().(*pb.Value_DoubleValue); ok && math.IsNaN(d.DoubleValue) {
++			b.WriteString(k + "=NaN;")
++			continue
++		}
++		enc, err := proto.MarshalOptions{Deterministic: true}.Marshal(v)
++		if err != nil {
++			return "", err
++		}
++		b.WriteString(k)
++		b.WriteByte('=')
++		b.Write(enc)
++		b.WriteByte(';')
++	}
++	return b.String(), nil
++}
++
++// TxnAggregate runs an aggregation inside transaction id and records it for
++// commit-time validation.
++func (s *Store) TxnAggregate(ctx context.Context, id []byte, q *query.Query, aggs []*pb.StructuredAggregationQuery_Aggregation) (map[string]*pb.Value, error) {
++	res, err := s.Aggregate(ctx, q, aggs)
++	if err != nil {
++		return nil, err
++	}
++	fp, err := aggFingerprint(res)
++	if err != nil {
++		return nil, err
++	}
++	rq := recordedQuery{
++		lock:        collLockKey(q),
++		fingerprint: fp,
++		rerun: func(ctx context.Context) (string, error) {
++			res, err := s.Aggregate(ctx, q, aggs)
++			if err != nil {
++				return "", err
++			}
++			return aggFingerprint(res)
++		},
++	}
++	if err := s.txns.recordQuery(id, rq); err != nil {
++		return nil, err
++	}
++	return res, nil
++}
++
++// lockCollections takes the collection locks for a commit, in one global
++// order (sorted key) so concurrent commits cannot deadlock. Exclusive wins
++// where a commit both writes and validates the same collection.
++func lockCollections(ctx context.Context, tx pgx.Tx, paths map[string]DocPath, queries []recordedQuery) error {
++	mode := map[string]bool{} // key -> exclusive
++	for _, p := range paths {
++		for _, k := range writeLockKeys(p) {
++			if _, ok := mode[k]; !ok {
++				mode[k] = false
++			}
++		}
++	}
++	for _, rq := range queries {
++		mode[rq.lock] = true
++	}
++	keys := make([]string, 0, len(mode))
++	for k := range mode {
++		keys = append(keys, k)
++	}
++	sort.Strings(keys)
++	for _, k := range keys {
++		fn := "pg_advisory_xact_lock_shared"
++		if mode[k] {
++			fn = "pg_advisory_xact_lock"
++		}
++		if _, err := tx.Exec(ctx, `SELECT `+fn+`($1, hashtext($2))`, int32(collLockSpace), k); err != nil {
++			return fmt.Errorf("store: collection lock %s: %w", k, err)
++		}
++	}
++	return nil
++}
++
++// querier is what the read path needs from Postgres.
++type querier interface {
++	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
++	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
++}
++
++type txCtxKey struct{}
++
++// db returns the commit's own transaction when the read runs inside commit
++// validation, so a validating commit never needs a second pool connection
++// (which, with enough concurrent commits, could exhaust the pool), else the pool.
++func (s *Store) db(ctx context.Context) querier {
++	if tx, ok := ctx.Value(txCtxKey{}).(pgx.Tx); ok {
++		return tx
++	}
++	return s.Pool
++}
++
++// validateQueries re-runs each recorded query under the collection locks, on
++// the commit's own connection, and aborts if any result differs from what the
++// transaction saw.
++func validateQueries(ctx context.Context, tx pgx.Tx, queries []recordedQuery) error {
++	ctx = context.WithValue(ctx, txCtxKey{}, tx)
++	for _, rq := range queries {
++		fp, err := rq.rerun(ctx)
++		if err != nil {
++			return err
++		}
++		if fp != rq.fingerprint {
++			return status.Errorf(codes.Aborted, "transaction contention: a query result changed (%s)", rq.lock)
++		}
++	}
++	return nil
++}

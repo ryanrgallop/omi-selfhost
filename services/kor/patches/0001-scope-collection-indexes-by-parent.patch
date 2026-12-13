@@ -1,0 +1,210 @@
+diff --git a/internal/index/index.go b/internal/index/index.go
+index 304cfda..b9a52b1 100644
+--- a/internal/index/index.go
++++ b/internal/index/index.go
+@@ -118,6 +118,13 @@ func (d Def) trailingDirection() bool {
+ // document would collide on the primary key.
+ func (d Def) Keys(name string, fields map[string]*pb.Value) [][]byte {
+ 	heads := [][]byte{make([]byte, 0, 64)}
++	if !d.Group {
++		// A COLLECTION-scope index is per parent in Firestore: users/A/x and
++		// users/B/x are different collections. Leading every key with the parent
++		// keeps one parent's entries contiguous, so a scan of users/A/x can never
++		// reach users/B/x.
++		heads[0] = append(heads[0], ParentKey(parentOf(name))...)
++	}
+ 	for _, f := range d.Fields {
+ 		if f.Path == NameField {
+ 			for i := range heads {
+@@ -235,3 +242,24 @@ func EncodeID(id int64) string {
+ 	}
+ 	return string(out)
+ }
++
++// ParentKey encodes a parent resource name as the leading component of a
++// COLLECTION-scope index key. It uses the string sort-key encoding, which is
++// prefix-free, so users/A never prefixes users/AB.
++func ParentKey(parent string) []byte {
++	return value.AppendSortKey(nil, &pb.Value{ValueType: &pb.Value_StringValue{StringValue: parent}})
++}
++
++// parentOf returns the parent resource name of a document name: everything
++// before its last two segments (collection id and document id).
++func parentOf(name string) string {
++	i := strings.LastIndexByte(name, '/')
++	if i < 0 {
++		return ""
++	}
++	j := strings.LastIndexByte(name[:i], '/')
++	if j < 0 {
++		return ""
++	}
++	return name[:j]
++}
+diff --git a/internal/index/index_test.go b/internal/index/index_test.go
+index eaa888b..f637404 100644
+--- a/internal/index/index_test.go
++++ b/internal/index/index_test.go
+@@ -162,7 +162,9 @@ func TestPrefixScanIsolatesEqualityGroup(t *testing.T) {
+ 		out = append(out, k)
+ 	}
+ 
+-	lo := d.PrefixKey([]*pb.Value{str("X")})
++	// COLLECTION-scope keys lead with their parent (see Def.Keys); the planner
++	// scopes ranges the same way.
++	lo := append(ParentKey("projects/p/databases/(default)/documents"), d.PrefixKey([]*pb.Value{str("X")})...)
+ 	hi := PrefixEnd(lo)
+ 	within := func(k []byte) bool {
+ 		return bytes.Compare(k, lo) >= 0 && (hi == nil || bytes.Compare(k, hi) < 0)
+diff --git a/internal/index/plan.go b/internal/index/plan.go
+index 27c2b90..2a30cb2 100644
+--- a/internal/index/plan.go
++++ b/internal/index/plan.go
+@@ -2,6 +2,7 @@ package index
+ 
+ import (
+ 	"bytes"
++	"strings"
+ 
+ 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+ 
+@@ -91,10 +92,18 @@ func For(q *query.Query, defs []Def, ready map[int64]bool) (*Plan, bool) {
+ 		if !ready[d.ID()] {
+ 			continue
+ 		}
++		if d.Group && !strings.HasSuffix(q.Parent, "/documents") {
++			// Group index entries are not keyed by ancestor, so a collection
++			// group under a document cannot be bounded here.
++			continue
++		}
+ 		ranges, reversed, ok := planRanges(d, eq, in, q)
+ 		if !ok {
+ 			continue
+ 		}
++		if !d.Group {
++			ranges = scopeToParent(ranges, ParentKey(q.Parent))
++		}
+ 		return &Plan{Def: d, Ranges: ranges, Reversed: reversed,
+ 			Dedup: in != nil && in.contains}, true
+ 	}
+@@ -588,3 +597,21 @@ func (p *Plan) GetRanges() []Range {
+ 	}
+ 	return p.Ranges
+ }
++
++// scopeToParent prefixes every range with the parent component that leads
++// COLLECTION-scope keys (see Def.Keys). An unbounded Hi becomes the end of the
++// parent's own key space.
++func scopeToParent(ranges []Range, p []byte) []Range {
++	out := make([]Range, len(ranges))
++	for i, r := range ranges {
++		lo := append(append(make([]byte, 0, len(p)+len(r.Lo)), p...), r.Lo...)
++		var hi []byte
++		if r.Hi == nil {
++			hi = PrefixEnd(p)
++		} else {
++			hi = append(append(make([]byte, 0, len(p)+len(r.Hi)), p...), r.Hi...)
++		}
++		out[i] = Range{Lo: lo, Hi: hi, SuffixFrom: r.SuffixFrom + len(p)}
++	}
++	return out
++}
+diff --git a/internal/store/index_parent_test.go b/internal/store/index_parent_test.go
+new file mode 100644
+index 0000000..863be7f
+--- /dev/null
++++ b/internal/store/index_parent_test.go
+@@ -0,0 +1,76 @@
++package store
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"testing"
++
++	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
++
++	"github.com/omelas-tech/kor/internal/index"
++	"github.com/omelas-tech/kor/internal/query"
++)
++
++// A COLLECTION-scope index serves users/A/cands and users/B/cands, which are
++// different collections. A scan for one parent must never return the other's
++// documents, with or without cursors and limits. Found running Omi's emulator
++// proofs: list_candidates for one user returned another user's rows.
++func TestIndexedSubcollectionStaysInsideItsParent(t *testing.T) {
++	s := openStore(t)
++	ctx := context.Background()
++	d := index.Def{CollectionID: "cands", Fields: []index.Field{
++		{Path: "gen"}, {Path: "at", Desc: true},
++	}}
++	if err := s.SetIndexes(ctx, []index.Def{d}); err != nil {
++		t.Fatal(err)
++	}
++	// "u1" is a string prefix of "u10": the parent encoding must keep them apart.
++	users := []string{"u1", "u10", "u2"}
++	for _, u := range users {
++		for i := 0; i < 5; i++ {
++			setDoc(t, s, fmt.Sprintf("%s/users/%s/cands/c%d", idxParent, u, i),
++				map[string]*pb.Value{"gen": ival(1), "at": ival(int64(i))})
++		}
++	}
++	// A document written after the backfill takes the maintenance path.
++	if _, err := s.BackfillIndex(ctx, d); err != nil {
++		t.Fatal(err)
++	}
++	setDoc(t, s, idxParent+"/users/u10/cands/late", map[string]*pb.Value{"gen": ival(1), "at": ival(9)})
++
++	for _, u := range users {
++		parent := idxParent + "/users/" + u
++		for _, limit := range []int32{-1, 2} {
++			sq := &pb.StructuredQuery{
++				From:    from("cands"),
++				Where:   eqFilter("gen", ival(1)),
++				OrderBy: []*pb.StructuredQuery_Order{orderBy("at", pb.StructuredQuery_DESCENDING)},
++			}
++			q, err := query.Parse(parent, sq)
++			if err != nil {
++				t.Fatal(err)
++			}
++			q.Limit = limit
++			if _, ok := index.For(q, []index.Def{d}, s.indexes.readySet()); !ok {
++				t.Fatal("planner declined: the test would prove nothing")
++			}
++			names := runNames(t, s, q)
++			want := 5
++			if u == "u10" {
++				want = 6
++			}
++			if limit >= 0 {
++				want = int(limit)
++			}
++			if len(names) != want {
++				t.Fatalf("%s limit %d: got %d docs %v, want %d", u, limit, len(names), names, want)
++			}
++			for _, n := range names {
++				if !strings.HasPrefix(n, parent+"/cands/") {
++					t.Fatalf("%s: got foreign document %s", u, n)
++				}
++			}
++		}
++	}
++}
+diff --git a/internal/store/query.go b/internal/store/query.go
+index 6685737..5f2f7f6 100644
+--- a/internal/store/query.go
++++ b/internal/store/query.go
+@@ -398,6 +398,12 @@ func (s *Store) runIndexed(ctx context.Context, q *query.Query, plan *index.Plan
+ 			return fmt.Errorf("store: index %s references missing document %s",
+ 				index.EncodeID(plan.Def.ID()), n)
+ 		}
++		if !plan.Def.Group {
++			if dp, err := ParseDocumentName(doc.Name); err != nil || dp.ParentPath != q.Parent {
++				return fmt.Errorf("store: index %s returned %s from outside parent %s",
++					index.EncodeID(plan.Def.ID()), n, q.Parent)
++			}
++		}
+ 		if !q.Matches(doc.Name, doc.Fields) {
+ 			return fmt.Errorf("store: index %s returned %s which does not match the query — planner chose an index that does not serve it",
+ 				index.EncodeID(plan.Def.ID()), n)

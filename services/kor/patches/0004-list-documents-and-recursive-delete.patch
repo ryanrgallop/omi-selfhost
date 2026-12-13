@@ -1,0 +1,350 @@
+diff --git a/e2e/listdocs_test.go b/e2e/listdocs_test.go
+new file mode 100644
+index 0000000..ce74a1f
+--- /dev/null
++++ b/e2e/listdocs_test.go
+@@ -0,0 +1,47 @@
++package e2e
++
++import (
++	"context"
++	"fmt"
++	"testing"
++
++	"google.golang.org/api/iterator"
++)
++
++// ListDocuments with show_missing, through the Go SDK's DocumentRefs (the
++// same RPC the Python SDK's list_documents and recursive_delete use).
++func TestSDKListDocumentsShowsMissing(t *testing.T) {
++	startKord(t)
++	client := newClient(t)
++	ctx := context.Background()
++	items := client.Collection("users").Doc("p1").Collection("items")
++	for _, id := range []string{"0num", "Bcap", "a", "z"} {
++		if _, err := items.Doc(id).Set(ctx, map[string]any{"v": 1}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	// "ghost" has a deep descendant but no document of its own.
++	if _, err := items.Doc("ghost").Collection("sub").Doc("x").Collection("deep").Doc("y").Set(ctx, map[string]any{"v": 2}); err != nil {
++		t.Fatal(err)
++	}
++	// Another collection with a longer name must not leak in.
++	if _, err := client.Collection("users").Doc("p1").Collection("items2").Doc("q").Set(ctx, map[string]any{"v": 3}); err != nil {
++		t.Fatal(err)
++	}
++	var got []string
++	it := items.DocumentRefs(ctx)
++	for {
++		ref, err := it.Next()
++		if err == iterator.Done {
++			break
++		}
++		if err != nil {
++			t.Fatal(err)
++		}
++		got = append(got, ref.ID)
++	}
++	want := []string{"0num", "Bcap", "a", "ghost", "z"}
++	if fmt.Sprint(got) != fmt.Sprint(want) {
++		t.Fatalf("DocumentRefs = %v, want %v", got, want)
++	}
++}
+diff --git a/internal/rpc/server.go b/internal/rpc/server.go
+index 7ec324f..dad110f 100644
+--- a/internal/rpc/server.go
++++ b/internal/rpc/server.go
+@@ -5,6 +5,7 @@ package rpc
+ 
+ import (
+ 	"context"
++	"encoding/base64"
+ 	"time"
+ 
+ 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+@@ -287,3 +288,53 @@ func statusProto(err error) *rpcstatus.Status {
+ 	st, _ := status.FromError(err)
+ 	return st.Proto()
+ }
++
++// ListDocuments lists one collection's documents in name order, with paging
++// and show_missing. A mask with no paths returns names only (what the SDKs'
++// list_documents asks for); a mask with paths returns whole documents.
++func (s *Server) ListDocuments(ctx context.Context, req *pb.ListDocumentsRequest) (*pb.ListDocumentsResponse, error) {
++	if req.GetReadTime() != nil {
++		return nil, status.Error(codes.Unimplemented, "kor: read-time reads not implemented yet")
++	}
++	if req.GetOrderBy() != "" && req.GetOrderBy() != "__name__" {
++		return nil, status.Errorf(codes.Unimplemented, "kor: ListDocuments order_by %q", req.GetOrderBy())
++	}
++	after := ""
++	if tok := req.GetPageToken(); tok != "" {
++		b, err := base64.RawURLEncoding.DecodeString(tok)
++		if err != nil {
++			return nil, status.Error(codes.InvalidArgument, "bad page token")
++		}
++		after = string(b)
++	}
++	limit := int(req.GetPageSize())
++	fetch := limit
++	if limit > 0 {
++		fetch = limit + 1 // one extra tells whether another page exists
++	}
++	listed, err := s.store.ListDocuments(ctx, req.GetParent(), req.GetCollectionId(), req.GetShowMissing(), after, fetch)
++	if err != nil {
++		return nil, err
++	}
++	resp := &pb.ListDocumentsResponse{}
++	if limit > 0 && len(listed) > limit {
++		listed = listed[:limit]
++		resp.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(listed[limit-1].Name))
++	}
++	namesOnly := req.GetMask() != nil && len(req.GetMask().GetFieldPaths()) == 0
++	for _, l := range listed {
++		if l.Doc == nil {
++			resp.Documents = append(resp.Documents, &pb.Document{Name: l.Name})
++			continue
++		}
++		d, err := docProto(l.Doc)
++		if err != nil {
++			return nil, err
++		}
++		if namesOnly {
++			d.Fields = nil
++		}
++		resp.Documents = append(resp.Documents, d)
++	}
++	return resp, nil
++}
+diff --git a/internal/store/listdocs.go b/internal/store/listdocs.go
+new file mode 100644
+index 0000000..caf4367
+--- /dev/null
++++ b/internal/store/listdocs.go
+@@ -0,0 +1,75 @@
++package store
++
++import (
++	"context"
++	"fmt"
++	"sort"
++	"strings"
++)
++
++// ListedDoc is one ListDocuments entry. Doc is nil for a "missing" document:
++// one that does not exist but has subcollections (show_missing).
++type ListedDoc struct {
++	Name string
++	Doc  *Doc
++}
++
++// ListDocuments lists the documents of one collection in name order, after
++// the name `after` (exclusive, "" = from the start), at most limit (<= 0 =
++// all). With showMissing it also lists names that have descendants but no
++// document, which is what the SDKs' list_documents and recursive delete use.
++func (s *Store) ListDocuments(ctx context.Context, parent, collectionID string, showMissing bool, after string, limit int) ([]ListedDoc, error) {
++	rows, err := s.db(ctx).Query(ctx,
++		`SELECT name, data, create_time, update_time FROM documents
++		 WHERE parent_path = $1 AND collection_id = $2 AND name > $3 ORDER BY name`,
++		parent, collectionID, after)
++	if err != nil {
++		return nil, fmt.Errorf("store: list documents: %w", err)
++	}
++	docs, err := scanDocs(rows)
++	if err != nil {
++		return nil, err
++	}
++	out := make([]ListedDoc, 0, len(docs))
++	for name, d := range docs {
++		out = append(out, ListedDoc{Name: name, Doc: d})
++	}
++	if showMissing {
++		prefix := parent + "/" + collectionID + "/"
++		prows, err := s.db(ctx).Query(ctx,
++			`SELECT DISTINCT parent_path FROM collections WHERE left(parent_path, $2) = $1`,
++			prefix, len(prefix))
++		if err != nil {
++			return nil, fmt.Errorf("store: list missing documents: %w", err)
++		}
++		seen := map[string]bool{}
++		for prows.Next() {
++			var p string
++			if err := prows.Scan(&p); err != nil {
++				prows.Close()
++				return nil, err
++			}
++			rest := p[len(prefix):]
++			if i := strings.IndexByte(rest, '/'); i >= 0 {
++				rest = rest[:i]
++			}
++			name := prefix + rest
++			if rest == "" || name <= after || seen[name] {
++				continue
++			}
++			seen[name] = true
++			if _, exists := docs[name]; !exists {
++				out = append(out, ListedDoc{Name: name})
++			}
++		}
++		prows.Close()
++		if err := prows.Err(); err != nil {
++			return nil, err
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
++	if limit > 0 && len(out) > limit {
++		out = out[:limit]
++	}
++	return out, nil
++}
+diff --git a/internal/store/query.go b/internal/store/query.go
+index c95951b..30332b9 100644
+--- a/internal/store/query.go
++++ b/internal/store/query.go
+@@ -76,7 +76,17 @@ func (s *Store) runNameOrdered(ctx context.Context, q *query.Query, where string
+ 		order = "DESC"
+ 		cmpStart, cmpEnd = "<", ">"
+ 	}
++	dropped := false // a start bound left to Go: LIMIT can no longer be pushed down
+ 	if start, end, startIncl, endIncl, ok := q.NameCursorBounds(); ok {
++		// Sentinel names (NUL, numeric ids) do not order as bytes and NUL
++		// cannot be sent as text: leave those bounds to the exact Go check
++		// below. Dropping a bound only widens the scan.
++		if value.HasSpecialNameSegment(start) {
++			start, dropped = "", true
++		}
++		if value.HasSpecialNameSegment(end) {
++			end = ""
++		}
+ 		if start != "" {
+ 			op := cmpStart
+ 			if startIncl {
+@@ -97,7 +107,7 @@ func (s *Store) runNameOrdered(ctx context.Context, q *query.Query, where string
+ 	sql := `SELECT name, data, create_time, update_time FROM documents WHERE ` + where +
+ 		` ORDER BY name ` + order
+ 	// LIMIT pushdown is only safe when Go-side evaluation cannot drop rows.
+-	if q.Where == nil && q.Offset == 0 && q.Limit >= 0 {
++	if q.Where == nil && q.Offset == 0 && q.Limit >= 0 && !dropped {
+ 		sql += fmt.Sprintf(" LIMIT %d", q.Limit)
+ 	}
+ 
+@@ -229,6 +239,11 @@ func (s *Store) RunCount(ctx context.Context, q *query.Query, upTo int64) (int64
+ }
+ 
+ func (s *Store) baseConditions(q *query.Query) (string, []any) {
++	if q.AllDescendants && q.CollectionID == "" {
++		// Every document under parent, at any depth: the SDKs' recursive
++		// delete scans a subtree this way.
++		return "name >= $1 AND name < $2", []any{q.Parent + "/", q.Parent + "0"}
++	}
+ 	if q.AllDescendants {
+ 		// Collection-group scan under parent: any depth, matching collection id.
+ 		return "collection_id = $1 AND name >= $2 AND name < $3",
+diff --git a/internal/value/compare.go b/internal/value/compare.go
+index 8ca44b1..bb12fc8 100644
+--- a/internal/value/compare.go
++++ b/internal/value/compare.go
+@@ -5,6 +5,7 @@ import (
+ 	"math"
+ 	"math/big"
+ 	"sort"
++	"strconv"
+ 	"strings"
+ 
+ 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+@@ -208,13 +209,54 @@ func CompareResourceNames(a, b string) int {
+ 	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+ 	n := min(len(as), len(bs))
+ 	for i := 0; i < n; i++ {
+-		if c := bytes.Compare([]byte(as[i]), []byte(bs[i])); c != 0 {
++		if c := compareSegment(as[i], bs[i]); c != 0 {
+ 			return c
+ 		}
+ 	}
+ 	return cmpInt(len(as), len(bs))
+ }
+ 
++// compareSegment orders two path segments as Firestore does: a numeric id
++// (`__id<n>__`, e.g. the SDKs' `__id-9223372036854775808__` "before every id"
++// sentinel) sorts before every string id, and numerically among numeric ids;
++// string ids compare as bytes.
++func compareSegment(a, b string) int {
++	an, aNum := numericID(a)
++	bn, bNum := numericID(b)
++	switch {
++	case aNum && bNum:
++		return cmpInt64(an, bn)
++	case aNum:
++		return -1
++	case bNum:
++		return 1
++	}
++	return bytes.Compare([]byte(a), []byte(b))
++}
++
++func numericID(seg string) (int64, bool) {
++	if len(seg) < 7 || !strings.HasPrefix(seg, "__id") || !strings.HasSuffix(seg, "__") {
++		return 0, false
++	}
++	n, err := strconv.ParseInt(seg[4:len(seg)-2], 10, 64)
++	return n, err == nil
++}
++
++// HasSpecialNameSegment reports whether a resource name holds a NUL byte or a
++// numeric-id segment: names whose order differs from plain byte order (and,
++// for NUL, that PostgreSQL text cannot hold), so they must not become SQL bounds.
++func HasSpecialNameSegment(name string) bool {
++	if strings.IndexByte(name, 0) >= 0 {
++		return true
++	}
++	for _, seg := range strings.Split(name, "/") {
++		if _, ok := numericID(seg); ok {
++			return true
++		}
++	}
++	return false
++}
++
+ func sortedKeys(m map[string]*pb.Value) []string {
+ 	keys := make([]string, 0, len(m))
+ 	for k := range m {
+diff --git a/internal/value/names_test.go b/internal/value/names_test.go
+new file mode 100644
+index 0000000..0f31a87
+--- /dev/null
++++ b/internal/value/names_test.go
+@@ -0,0 +1,33 @@
++package value
++
++import "testing"
++
++// Firestore orders numeric-id segments (__id<n>__) before string ids, and the
++// SDKs' recursive delete bounds a collection with "<coll>/__id-9223372036854775808__"
++// and "<coll>\x00/...". Byte order gets both wrong.
++func TestCompareResourceNamesSentinels(t *testing.T) {
++	const p = "projects/p/databases/(default)/documents/users/u/items"
++	start := p + "/__id-9223372036854775808__"
++	end := "projects/p/databases/(default)/documents/users/u/items\x00/__id-9223372036854775808__"
++	for _, id := range []string{"0num", "Bcap", "a", "z", "a/sub/s"} {
++		n := p + "/" + id
++		if CompareResourceNames(start, n) >= 0 {
++			t.Errorf("start sentinel must sort before %s", id)
++		}
++		if CompareResourceNames(n, end) >= 0 {
++			t.Errorf("%s must sort before the end sentinel", id)
++		}
++	}
++	for _, other := range []string{"items2/q", "itemz/r"} {
++		n := "projects/p/databases/(default)/documents/users/u/" + other
++		if CompareResourceNames(n, end) <= 0 {
++			t.Errorf("%s must sort after the end sentinel", other)
++		}
++	}
++	if CompareResourceNames(p+"/__id5__", p+"/__id12__") >= 0 {
++		t.Error("numeric ids compare numerically")
++	}
++	if !HasSpecialNameSegment(end) || !HasSpecialNameSegment(start) || HasSpecialNameSegment(p+"/a") {
++		t.Error("HasSpecialNameSegment")
++	}
++}

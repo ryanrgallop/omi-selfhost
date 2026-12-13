@@ -1,0 +1,100 @@
+diff --git a/internal/index/plan.go b/internal/index/plan.go
+index 2a30cb2..4b762d8 100644
+--- a/internal/index/plan.go
++++ b/internal/index/plan.go
+@@ -329,6 +329,16 @@ func cursorKey(d Def, eqCount int, prefix []byte, vals []*pb.Value) []byte {
+ 		if pos >= len(fields) {
+ 			break
+ 		}
++		// The __name__ position is encoded in index keys as a bare name (see
++		// Def.Keys), not as a typed reference value. A cursor must use the same
++		// encoding or it lands outside the name ordering entirely: start_after
++		// then never advances past the cursor document.
++		if fields[pos].Path == NameField {
++			if ref, ok := v.GetValueType().(*pb.Value_ReferenceValue); ok {
++				key = appendName(key, ref.ReferenceValue, fields[pos].Desc)
++				continue
++			}
++		}
+ 		if fields[pos].Desc {
+ 			key = value.AppendSortKeyDesc(key, v)
+ 		} else {
+diff --git a/internal/store/index_parent_test.go b/internal/store/index_parent_test.go
+index 863be7f..d67b8f1 100644
+--- a/internal/store/index_parent_test.go
++++ b/internal/store/index_parent_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"testing"
+ 
+ 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
++	"google.golang.org/protobuf/types/known/wrapperspb"
+ 
+ 	"github.com/omelas-tech/kor/internal/index"
+ 	"github.com/omelas-tech/kor/internal/query"
+@@ -74,3 +75,66 @@ func TestIndexedSubcollectionStaysInsideItsParent(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// start_after with a cursor that names the document (__name__ as a reference
++// value) must advance on the index path. Before the fix the cursor's name
++// component was encoded as a typed reference while index keys hold bare names,
++// so a descending pager returned its cursor document forever (found by Omi's
++// record-seal discovery proof).
++func TestIndexedNameCursorAdvances(t *testing.T) {
++	s := openStore(t)
++	ctx := context.Background()
++	for _, desc := range []bool{false, true} {
++		coll := fmt.Sprintf("jobs%v", desc)
++		d := index.Def{CollectionID: coll, Fields: []index.Field{
++			{Path: "state"}, {Path: "t", Desc: desc}, {Path: index.NameField, Desc: desc},
++		}}
++		if err := s.SetIndexes(ctx, []index.Def{d}); err != nil {
++			t.Fatal(err)
++		}
++		vals := []int64{200, 100, 100, 50}
++		for i, v := range vals {
++			setDoc(t, s, fmt.Sprintf("%s/%s/d%d", idxParent, coll, i),
++				map[string]*pb.Value{"state": sval("p"), "t": ival(v)})
++		}
++		if _, err := s.BackfillIndex(ctx, d); err != nil {
++			t.Fatal(err)
++		}
++		dir := pb.StructuredQuery_ASCENDING
++		if desc {
++			dir = pb.StructuredQuery_DESCENDING
++		}
++		var seen []string
++		var after *pb.Cursor
++		for step := 0; step < 10; step++ {
++			sq := &pb.StructuredQuery{
++				From:    from(coll),
++				Where:   eqFilter("state", sval("p")),
++				OrderBy: []*pb.StructuredQuery_Order{orderBy("t", dir), orderBy("__name__", dir)},
++				StartAt: after,
++				Limit:   wrapperspb.Int32(1),
++			}
++			q := mkQuery(t, sq)
++			if _, ok := index.For(q, []index.Def{d}, s.indexes.readySet()); !ok {
++				t.Fatal("planner declined: the test would prove nothing")
++			}
++			names := runNames(t, s, q)
++			if len(names) == 0 {
++				break
++			}
++			seen = append(seen, names[0])
++			var tv int64
++
++			for i := range vals {
++				if strings.HasSuffix(names[0], fmt.Sprintf("/d%d", i)) {
++					tv = vals[i]
++				}
++			}
++			after = &pb.Cursor{Before: false, Values: []*pb.Value{ival(tv),
++				{ValueType: &pb.Value_ReferenceValue{ReferenceValue: names[0]}}}}
++		}
++		if len(seen) != len(vals) {
++			t.Fatalf("desc=%v: paged %d documents %v, want %d distinct", desc, len(seen), seen, len(vals))
++		}
++	}
++}
