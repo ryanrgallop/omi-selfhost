@@ -1,0 +1,18 @@
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    "pytest>=8.3,<9" \
+    "httpx>=0.28.0,<1" \
+    "numpy>=2.0.2,<2.4"
+
+WORKDIR /tests
+COPY mock_external_tts.py test_tts.py /tests/
+
+CMD ["pytest", "-v", "/tests/test_tts.py"]

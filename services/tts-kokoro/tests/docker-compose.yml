@@ -1,0 +1,38 @@
+services:
+  mock-external-tts:
+    image: ${TTS_TEST_IMAGE:-omi-selfhost-tts-kokoro-test:ci}
+    entrypoint: ["python3", "/tests/mock_external_tts.py"]
+    environment:
+      MOCK_HOST: 0.0.0.0
+      MOCK_PORT: "9002"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9002/health', timeout=2)"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  tts-local:
+    image: ${TTS_IMAGE:-omi-selfhost-tts-kokoro:ci}
+    environment:
+      TTS_HOST: 0.0.0.0
+      TTS_PORT: "8095"
+      TTS_MODE: local
+      KOKORO_CACHE_DIR: /data/kokoro-cache
+    volumes:
+      - kokoro_cache:/data/kokoro-cache
+
+  tts-external:
+    image: ${TTS_IMAGE:-omi-selfhost-tts-kokoro:ci}
+    environment:
+      TTS_HOST: 0.0.0.0
+      TTS_PORT: "8095"
+      TTS_MODE: external
+      TTS_EXTERNAL_URL: http://mock-external-tts:9002/v1/audio/speech
+      TTS_EXTERNAL_API_KEY: test-tts-key
+      TTS_EXTERNAL_MODEL: byo-kokoro-model
+    depends_on:
+      mock-external-tts:
+        condition: service_healthy
+
+volumes:
+  kokoro_cache:
