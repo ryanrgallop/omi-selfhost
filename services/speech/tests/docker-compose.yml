@@ -1,0 +1,50 @@
+services:
+  mock-external-stt:
+    image: ${SPEECH_TEST_IMAGE:-omi-selfhost-speech-test:ci}
+    entrypoint: ["python3", "/tests/mock_external_stt.py"]
+    environment:
+      MOCK_HOST: 0.0.0.0
+      MOCK_PORT: "9001"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9001/health', timeout=2)"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  speech-local:
+    image: ${SPEECH_IMAGE:-omi-selfhost-speech:ci}
+    environment:
+      SPEECH_HOST: 0.0.0.0
+      SPEECH_PORT: "8080"
+      SPEECH_ROLE: all
+      STT_MODE: local
+      STT_MODEL: tiny
+      STT_DEVICE: cpu
+      STT_COMPUTE_TYPE: int8
+      LID_ENABLED: "true"
+      LID_MODEL: whisper-base
+      EMBEDDING_ENABLED: "true"
+    volumes:
+      - hf_cache:/data/hf-cache
+
+  speech-external:
+    image: ${SPEECH_IMAGE:-omi-selfhost-speech:ci}
+    environment:
+      SPEECH_HOST: 0.0.0.0
+      SPEECH_PORT: "8080"
+      SPEECH_ROLE: all
+      STT_MODE: external
+      STT_EXTERNAL_URL: http://mock-external-stt:9001
+      STT_EXTERNAL_API_KEY: test-stt-key
+      STT_MODEL: mlx-community/parakeet-tdt-0.6b-v3
+      LID_ENABLED: "true"
+      LID_MODEL: whisper-base
+      EMBEDDING_ENABLED: "true"
+    volumes:
+      - hf_cache:/data/hf-cache
+    depends_on:
+      mock-external-stt:
+        condition: service_healthy
+
+volumes:
+  hf_cache:

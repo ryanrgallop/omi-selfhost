@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1.7
+FROM python:3.11-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /tests
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    espeak-ng \
+    ffmpeg \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    fastapi==0.115.12 \
+    httpx==0.28.1 \
+    numpy==2.2.4 \
+    pytest==8.3.5 \
+    python-multipart==0.0.20 \
+    scipy==1.15.2 \
+    soundfile==0.13.1 \
+    uvicorn==0.34.0 \
+    websockets==15.0.1
+
+COPY mock_external_stt.py /tests/mock_external_stt.py
+COPY test_speech.py /tests/test_speech.py
+
+CMD ["pytest", "-v", "/tests/test_speech.py"]
