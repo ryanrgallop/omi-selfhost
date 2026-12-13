@@ -1,0 +1,91 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omi
+      POSTGRES_PASSWORD: omi-auth-test-password
+      POSTGRES_DB: omi
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omi -d omi"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  kor:
+    image: ${KOR_TEST_IMAGE:-omi-selfhost-kor:ci}
+    environment:
+      KORD_PG_DSN: postgres://omi:omi-auth-test-password@postgres:5432/omi?sslmode=disable
+      KORD_LISTEN: 0.0.0.0:6565
+      KORD_METRICS: 127.0.0.1:6566
+      KORD_ALLOW_PUBLIC_BIND: "1"
+      KORD_LOG: warn
+      KOR_APPLY_INDEXES: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6566/metrics >/dev/null 2>&1 || exit 1"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  omi-backend:
+    image: ${BACKEND_TEST_IMAGE:-omi-selfhost-backend:ci-oss-8}
+    environment:
+      FIRESTORE_EMULATOR_HOST: kor:6565
+      GOOGLE_CLOUD_PROJECT: omi-selfhost-multi
+      FIREBASE_PROJECT_ID: omi-selfhost-multi
+      REDIS_DB_HOST: redis
+      REDIS_DB_PORT: "6379"
+      ENCRYPTION_SECRET: test-encryption-secret-for-ci-only-not-for-production
+      OMI_AUTH_MODE: native
+      OMI_AUTH_JWT_SECRET: test-jwt-signing-secret-for-ci-only-not-for-production
+      OMI_AUTH_ALLOW_SIGNUP: "true"
+      OMI_AUTH_SINGLE_USER: "false"
+      LOCAL_DEVELOPMENT: "true"
+      ACCOUNT_DELETION_DISPATCH_MODE: inline
+      STT_SERVICE_MODELS: parakeet
+    depends_on:
+      kor:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/v1/health >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  omi-backend-single:
+    image: ${BACKEND_TEST_IMAGE:-omi-selfhost-backend:ci-oss-8}
+    environment:
+      FIRESTORE_EMULATOR_HOST: kor:6565
+      GOOGLE_CLOUD_PROJECT: omi-selfhost-single
+      FIREBASE_PROJECT_ID: omi-selfhost-single
+      REDIS_DB_HOST: redis
+      REDIS_DB_PORT: "6379"
+      ENCRYPTION_SECRET: test-encryption-secret-for-ci-only-not-for-production
+      OMI_AUTH_MODE: native
+      OMI_AUTH_JWT_SECRET: test-jwt-signing-secret-for-ci-only-not-for-production
+      OMI_AUTH_ALLOW_SIGNUP: "true"
+      OMI_AUTH_SINGLE_USER: "true"
+      ACCOUNT_DELETION_DISPATCH_MODE: inline
+      STT_SERVICE_MODELS: parakeet
+    depends_on:
+      kor:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/v1/health >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 40

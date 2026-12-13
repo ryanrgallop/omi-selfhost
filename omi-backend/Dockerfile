@@ -34,7 +34,8 @@ RUN git init . && \
     git checkout --detach FETCH_HEAD
 
 COPY patches/backend/ /tmp/patches/backend/
-RUN for patch in /tmp/patches/backend/*.patch; do \
+COPY patches/auth/ /tmp/patches/auth/
+RUN for patch in /tmp/patches/backend/*.patch /tmp/patches/auth/*.patch; do \
       [ -e "$patch" ] || continue; \
       git apply --check "$patch"; \
       git apply "$patch"; \
