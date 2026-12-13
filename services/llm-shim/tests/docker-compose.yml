@@ -1,0 +1,34 @@
+services:
+  mock-openai:
+    image: ${SHIM_TEST_IMAGE:-omi-selfhost-llm-shim-test:ci}
+    entrypoint: ["python3", "/tests/mock_openai.py"]
+    environment:
+      MOCK_HOST: 0.0.0.0
+      MOCK_PORT: "9000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=2)"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  llm-shim:
+    image: ${SHIM_IMAGE:-omi-selfhost-llm-shim:ci}
+    environment:
+      SHIM_HOST: 0.0.0.0
+      SHIM_PORT: "8085"
+      LLM_BASE_URL: http://mock-openai:9000/v1
+      LLM_API_KEY: test-llm-key
+      LLM_MODEL: byo-chat-model
+      LLM_TIMEOUT_SECONDS: "60"
+      EMBED_BASE_URL: http://mock-openai:9000/v1
+      EMBED_API_KEY: test-embed-key
+      EMBED_MODEL: byo-embed-model
+      SHIM_FILES_DIR: /data/files
+    volumes:
+      - shim_files:/data/files
+    depends_on:
+      mock-openai:
+        condition: service_healthy
+
+volumes:
+  shim_files:
