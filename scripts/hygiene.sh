@@ -16,7 +16,7 @@ BLOCKED = re.compile(
 )
 
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", "data", "logs", "work"}
-SKIP_FILES = {"hygiene.sh", "LICENSE"}
+SKIP_FILES = {".git", "hygiene.sh", "LICENSE"}
 
 hits: list[tuple[str, str]] = []
 for root, dirs, files in os.walk("."):
