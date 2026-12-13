@@ -1,0 +1,33 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  pinecone-qdrant:
+    image: ${VECTOR_IMAGE:-omi-selfhost-pinecone-qdrant:ci}
+    environment:
+      PINECONE_HOST: 0.0.0.0
+      PINECONE_PORT: "8090"
+      QDRANT_URL: http://qdrant:6333
+      EMBED_DIMS: ${TEST_EMBED_DIMS:-8}
+      PINECONE_INDEX_NAME: ${TEST_INDEX_NAME:-omi-test}
+    depends_on:
+      qdrant:
+        condition: service_healthy
+
+volumes:
+  qdrant_data:
