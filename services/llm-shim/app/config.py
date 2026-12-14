@@ -33,6 +33,13 @@ def _float_env(name: str, default: float) -> float:
     return float(raw.strip())
 
 
+def _normalize_base_url(raw: str, trailing_endpoint: str) -> str:
+    url = raw.strip().rstrip("/")
+    if url.endswith(trailing_endpoint):
+        url = url[: -len(trailing_endpoint)].rstrip("/")
+    return url
+
+
 @dataclass(frozen=True)
 class Config:
     host: str
@@ -42,6 +49,12 @@ class Config:
     llm_model: str
     llm_timeout_seconds: float
     llm_drop_max_tokens: bool
+    llm_drop_stream_options: bool
+    llm_reasoning_effort: str
+    llm_response_format_mode: str
+    llm_normalize_developer_role: bool
+    llm_strip_proprietary_params: bool
+    llm_compat_retry: bool
     embed_base_url: str
     embed_api_key: str
     embed_model: str
@@ -55,13 +68,14 @@ class Config:
 
     @classmethod
     def from_env(cls) -> Config:
-        llm_base_url = os.environ.get(
-            "LLM_BASE_URL", "http://host.docker.internal:11434/v1"
-        ).rstrip("/")
+        llm_base_url = _normalize_base_url(
+            os.environ.get("LLM_BASE_URL", "http://host.docker.internal:11434/v1"),
+            "/chat/completions",
+        )
         llm_api_key = os.environ.get("LLM_API_KEY", "")
         embed_base_raw = os.environ.get("EMBED_BASE_URL")
         embed_base_url = (
-            embed_base_raw.rstrip("/")
+            _normalize_base_url(embed_base_raw, "/embeddings")
             if embed_base_raw and embed_base_raw.strip()
             else llm_base_url
         )
@@ -69,6 +83,11 @@ class Config:
             embed_api_key = os.environ["EMBED_API_KEY"]
         else:
             embed_api_key = llm_api_key
+
+        reasoning_effort = os.environ.get("LLM_REASONING_EFFORT", "normalize").strip().lower() or "normalize"
+        response_format_mode = os.environ.get("LLM_RESPONSE_FORMAT_MODE", "auto").strip().lower() or "auto"
+        if response_format_mode not in {"auto", "passthrough", "json_object", "drop"}:
+            response_format_mode = "auto"
 
         files_dir_raw = os.environ.get("SHIM_FILES_DIR", "/data/files")
         return cls(
@@ -79,6 +98,12 @@ class Config:
             llm_model=os.environ.get("LLM_MODEL", "").strip(),
             llm_timeout_seconds=_float_env("LLM_TIMEOUT_SECONDS", 300.0),
             llm_drop_max_tokens=_bool_env("LLM_DROP_MAX_TOKENS", True),
+            llm_drop_stream_options=_bool_env("LLM_DROP_STREAM_OPTIONS", False),
+            llm_reasoning_effort=reasoning_effort,
+            llm_response_format_mode=response_format_mode,
+            llm_normalize_developer_role=_bool_env("LLM_NORMALIZE_DEVELOPER_ROLE", True),
+            llm_strip_proprietary_params=_bool_env("LLM_STRIP_PROPRIETARY_PARAMS", True),
+            llm_compat_retry=_bool_env("LLM_COMPAT_RETRY", True),
             embed_base_url=embed_base_url,
             embed_api_key=embed_api_key,
             embed_model=os.environ.get("EMBED_MODEL", "").strip(),

@@ -457,3 +457,236 @@ def test_vision_upload_rejection_and_path_traversal(client: OpenAI):
     for bad_id in ("../etc/passwd", "file-notvalid", "file-000000000000000000000000"):
         r_bad = httpx.get(f"{SHIM_URL}/v1/files/{bad_id}", timeout=10)
         assert r_bad.status_code in (404, 501)
+
+
+def test_provider_compat_developer_role_proprietary_params_and_reasoning_effort():
+    r = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-5-nano",
+            "messages": [
+                {
+                    "role": "developer",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "You are a concise assistant.",
+                            "prompt_cache_breakpoint": {"type": "ephemeral"},
+                        }
+                    ],
+                },
+                {"role": "user", "content": "Say hello"},
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_1",
+                    "content": [{"type": "text", "text": "tool output line"}],
+                },
+            ],
+            "reasoning_effort": "minimal",
+            "prompt_cache_options": {"type": "ephemeral"},
+            "prompt_cache_key": "k-123",
+            "service_tier": "default",
+            "store": False,
+            "google": {"thinking_config": {"thinking_budget": 1024}},
+            "metadata": {"lane": "test"},
+            "tools": [],
+            "tool_choice": "auto",
+            "parallel_tool_calls": True,
+        },
+        timeout=10,
+    )
+    assert r.status_code == 200
+    body = _recorded()[-1]["body"]
+    assert body["reasoning_effort"] == "low"
+    assert body["messages"][0] == {"role": "system", "content": "You are a concise assistant."}
+    assert body["messages"][2]["content"] == "tool output line"
+    for stripped in (
+        "prompt_cache_options",
+        "prompt_cache_key",
+        "service_tier",
+        "store",
+        "google",
+        "metadata",
+        "tools",
+        "tool_choice",
+        "parallel_tool_calls",
+    ):
+        assert stripped not in body
+
+
+def test_provider_compat_retry_reasoning_effort_and_stream_options(client: OpenAI):
+    r_re = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "REJECT_REASONING_EFFORT ping"}],
+            "reasoning_effort": "xhigh",
+        },
+        timeout=10,
+    )
+    assert r_re.status_code == 200
+    rec = _recorded()
+    assert len(rec) == 2
+    assert rec[0]["body"]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in rec[1]["body"]
+
+    stream = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "REJECT_STREAM_OPTIONS stream hello"}],
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+    text = "".join(c.choices[0].delta.content for c in stream if c.choices and c.choices[0].delta.content)
+    assert "REJECT_STREAM_OPTIONS stream hello" in text
+    rec2 = _recorded()
+    assert len(rec2) == 4
+    assert "stream_options" in rec2[2]["body"]
+    assert "stream_options" not in rec2[3]["body"]
+
+
+def test_provider_compat_response_format_strict_downgrade_and_json_unwrap():
+    schema_rf = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "summary",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"status": {"type": "string"}, "count": {"type": "integer"}},
+                "required": ["status", "count"],
+            },
+        },
+    }
+
+    r_strict = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "REJECT_STRICT_ONLY"}],
+            "response_format": schema_rf,
+        },
+        timeout=10,
+    )
+    assert r_strict.status_code == 200
+    rec = _recorded()
+    assert len(rec) == 2
+    assert rec[0]["body"]["response_format"]["json_schema"]["strict"] is True
+    assert "strict" not in rec[1]["body"]["response_format"]["json_schema"]
+
+    r_js = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "REJECT_JSON_SCHEMA"}],
+            "response_format": schema_rf,
+        },
+        timeout=10,
+    )
+    assert r_js.status_code == 200
+    rec = _recorded()
+    assert rec[-1]["body"]["response_format"] == {"type": "json_object"}
+    assert "JSON Schema" in rec[-1]["body"]["messages"][-1]["content"]
+
+    r_all = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "REJECT_ALL_RESPONSE_FORMAT RETURN_FENCED_THINK_JSON"}],
+            "response_format": schema_rf,
+        },
+        timeout=10,
+    )
+    assert r_all.status_code == 200
+    data = r_all.json()
+    assert data["object"] == "chat.completion"
+    assert data["id"].startswith("chatcmpl-")
+    assert data["model"] == EXPECTED_LLM_MODEL
+    assert data["choices"][0]["message"]["role"] == "assistant"
+    assert data["choices"][0]["message"]["content"] == '{"status":"ok","count":3}'
+
+
+def test_provider_compat_tool_calls_retry_and_normalization(client: OpenAI):
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup_weather",
+                "strict": True,
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            },
+        }
+    ]
+    r = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "REJECT_TOOL_COMPAT RETURN_OLLAMA_TOOL_CALL"}],
+            "tools": tools,
+            "tool_choice": {"type": "function", "function": {"name": "lookup_weather"}},
+            "parallel_tool_calls": False,
+        },
+        timeout=10,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["object"] == "chat.completion"
+    assert body["id"].startswith("chatcmpl-")
+    assert body["choices"][0]["message"]["role"] == "assistant"
+    tcs = body["choices"][0]["message"]["tool_calls"]
+    assert len(tcs) == 1
+    assert tcs[0]["id"].startswith("call_")
+    assert tcs[0]["type"] == "function"
+    assert tcs[0]["function"]["name"] == "lookup_weather"
+    assert tcs[0]["function"]["arguments"] == '{"city":"Seattle"}'
+
+    stream = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "RETURN_OLLAMA_TOOL_CALL"}],
+        tools=tools,
+        stream=True,
+    )
+    seen_tcs = []
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.tool_calls:
+            seen_tcs.extend(chunk.choices[0].delta.tool_calls)
+    assert len(seen_tcs) == 1
+    assert seen_tcs[0].index == 0
+    assert seen_tcs[0].id and seen_tcs[0].id.startswith("call_")
+    assert seen_tcs[0].type == "function"
+    assert seen_tcs[0].function.arguments == '{"city":"Seattle"}'
+
+
+def test_non_compat_400_not_retried_and_embeddings_compat_retry():
+    r_ctx = httpx.post(
+        f"{SHIM_URL}/v1/chat/completions",
+        json={
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "TRIGGER_CONTEXT_LENGTH_400"}],
+            "reasoning_effort": "low",
+        },
+        timeout=10,
+    )
+    assert r_ctx.status_code == 400
+    assert len(_recorded()) == 1
+
+    r_emb = httpx.post(
+        f"{SHIM_URL}/v1/embeddings",
+        json={
+            "model": "text-embedding-3-large",
+            "input": ["REJECT_EMBED_DIMS REJECT_EMBED_ENCODING hello"],
+            "dimensions": 3072,
+            "encoding_format": "base64",
+            "task_type": "RETRIEVAL_DOCUMENT",
+            "title": "doc",
+        },
+        timeout=10,
+    )
+    assert r_emb.status_code == 200
+    assert len(r_emb.json()["data"][0]["embedding"]) == 8
+    emb_recs = [x for x in _recorded() if x["path"] == "/v1/embeddings"]
+    assert len(emb_recs) == 3
+    for er in emb_recs:
+        assert "task_type" not in er["body"]
+        assert "title" not in er["body"]
+    assert "dimensions" not in emb_recs[-1]["body"]
+    assert "encoding_format" not in emb_recs[-1]["body"]

@@ -170,7 +170,8 @@ def _strip_speaker_prefix_lines(text: str) -> List[str]:
         # Skip speaker-roster and diarization header lines emitted by conversation_prompt_context.
         if re.match(r"^(?:spk\s+\S+|\[Diarization\b|\[[^\]]+\]$)", line, flags=re.IGNORECASE):
             continue
-        cleaned = re.sub(r"^(?:\[[^\]]+\]\s*)?[^:.?!\n]{1,48}:\s+", "", line)
+        cleaned = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", line)
+        cleaned = re.sub(r"^[^:.?!,\n]{1,48}:\s+", "", cleaned)
         cleaned = re.sub(
             r"^\d{1,2}:\d{2}(?::\d{2})?(?:\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)?\s+(?:spk\d+|s\d+|speaker\s*\d+|user)?\s*:?\s*",
             "",

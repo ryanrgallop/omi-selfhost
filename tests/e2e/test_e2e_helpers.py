@@ -123,6 +123,24 @@ def test_mock_llm_handles_schema_tool_daily_and_pdf_chat():
     quote = obs["items"][0]["evidence_quotes"][0]
     assert quote == "Hi, I need to buy coffee beans tomorrow morning."
 
+    # 3b. Compact cluster-key turn format ([<segment-id> c0] text) used when speaker roles are bound
+    content_bound, _ = mock_llm.generate_chat_completion({
+        "messages": [
+            {"role": "system", "content": obs_schema},
+            {
+                "role": "user",
+                "content": (
+                    "CONVERSATION METADATA\nspk c0 E2E Verifier\nFULL TRANSCRIPT\n"
+                    "[seg-9039 c0] Hi, I need to buy coffee beans tomorrow morning. Clara works in Seattle."
+                ),
+            },
+            {"role": "user", "content": "Extract memory candidates from the FULL TRANSCRIPT in the shared context above."},
+        ]
+    })
+    obs_bound = json.loads(content_bound or "{}")
+    assert obs_bound["items"]
+    assert obs_bound["items"][0]["evidence_quotes"][0] == "Hi, I need to buy coffee beans tomorrow morning."
+
     # 4. ProcessedRequiredMemory prompt
     req_mem_content, _ = mock_llm.generate_chat_completion({
         "messages": [
