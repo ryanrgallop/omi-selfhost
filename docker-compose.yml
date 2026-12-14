@@ -1,0 +1,508 @@
+x-omi-backend-base-build: &omi-backend-base-build
+  build:
+    context: .
+    dockerfile: omi-backend/Dockerfile
+    network: host
+  image: omi-selfhost-backend:local
+
+x-omi-runtime-build: &omi-runtime-build
+  build:
+    context: ./services/scheduler
+    additional_contexts:
+      omi-backend: service:omi-pusher
+    network: host
+  image: omi-selfhost-runtime:local
+
+x-omi-common-env: &omi-common-env
+  OMI_ENV_STAGE: local
+  OMI_AUTH_MODE: native
+  OMI_AUTH_JWT_SECRET: ${OMI_AUTH_JWT_SECRET:-change-me-to-a-long-random-jwt-signing-secret}
+  OMI_AUTH_ALLOW_SIGNUP: ${OMI_AUTH_ALLOW_SIGNUP:-true}
+  OMI_AUTH_SINGLE_USER: ${OMI_AUTH_SINGLE_USER:-false}
+  ENCRYPTION_SECRET: ${OMI_ENCRYPTION_SECRET:-change-me-to-at-least-48-random-characters-for-encryption}
+  ADMIN_KEY_AUTH_ENABLED: "false"
+  FIRESTORE_EMULATOR_HOST: kor:6565
+  FIREBASE_PROJECT_ID: demo-omi-selfhost
+  GOOGLE_CLOUD_PROJECT: demo-omi-selfhost
+  REDIS_DB_HOST: redis
+  REDIS_DB_PORT: "6379"
+  TYPESENSE_HOST: typesense
+  TYPESENSE_HOST_PORT: "8108"
+  TYPESENSE_PROTOCOL: http
+  TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:-change-me-typesense-key}
+  PINECONE_API_KEY: local
+  PINECONE_INDEX_NAME: ${PINECONE_INDEX_NAME:-omi-local}
+  PINECONE_CONTROLLER_HOST: http://pinecone-qdrant:8090
+  OPENAI_BASE_URL: http://llm-shim:8085/v1
+  OPENAI_API_KEY: ${LLM_API_KEY:-local}
+  OMI_LLM_GATEWAY_URL: http://llm-shim:8085
+  OMI_LLM_GATEWAY_FEATURE_MODE: gateway
+  OMI_LLM_CHAT_AGENT_ROUTE: gateway
+  OMI_LLM_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+  OMI_LLM_FOREGROUND_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+  OMI_LLM_MIN_REQUEST_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+  OMI_V3_MAX_RENEWAL_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+  OMI_SHAPED_AGENT_MODE: "on"
+  GEMINI_API_KEY: ""
+  OMI_GEMINI_TTS_URL: http://tts-kokoro:8095/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent?alt=sse
+  HOSTED_PARAKEET_API_URL: http://speech:8080
+  PARAKEET_BATCH_PRESSURE_POOL_HOST: speech
+  PARAKEET_BATCH_PRESSURE_MIN_REPLICAS: "1"
+  PARAKEET_WINDOW_ALLOCATION_PERCENT: "100"
+  STT_SERVICE_MODELS: parakeet-window,parakeet
+  STT_PRERECORDED_MODEL: parakeet
+  HOSTED_LID_API_URL: http://speech:8080
+  STT_PRERECORDED_LANGUAGE_GATE_PERCENT: "100"
+  HOSTED_SPEAKER_EMBEDDING_API_URL: http://speech:8080
+  PARAKEET_WINDOW_DIARIZATION: "true"
+  PARAKEET_WINDOW_EMBED_EVERY_SEGMENT: "true"
+  PARAKEET_WINDOW_VAD_HANGOVER_MS: "1500"
+  PARAKEET_WINDOW_PACE_SECONDS: "6"
+  PARAKEET_WINDOW_MAX_SESSIONS: "16"
+  PARAKEET_KEYTERMS_ENABLED: "true"
+  SELFHOST_WINDOW_AUTO_LANGUAGE: en
+  SELFHOST_PRERECORDED_AUTO_LANGUAGE: en
+  OMI_STT_STUB: "0"
+  MEMORY_ENABLED: "on"
+  HOSTED_PUSHER_API_URL: http://omi-pusher:8080
+  OMI_HARNESS_STATE_ROOT: /data/omi-state
+  OMI_LOCAL_STORAGE_ROOT: /data/omi-state/storage
+  OMI_LOCAL_STORAGE_BASE_URL: ${OMI_PUBLIC_URL:-http://localhost:8000}/_local/storage
+  OMI_LOCAL_STORAGE_ABSOLUTE_NAMES: "true"
+  OMI_LOCAL_ACCOUNT_STORAGE_PURGE: "true"
+  OMI_V3_SPEAKER_AUDIO_ALIASES: "true"
+  OMI_OBSERVATION_INTAKE_PER_ITEM: "true"
+  OMI_V3_HOME_WORD_MINIMUM: "100"
+  BUCKET_SPEECH_PROFILES: speech-profiles
+  BUCKET_POSTPROCESSING: postprocessing
+  BUCKET_PRIVATE_CLOUD_SYNC: omi-private-cloud-sync
+  BUCKET_TEMPORAL_SYNC_LOCAL: sync-temporal
+  BUCKET_MEMORIES_RECORDINGS: memories-recordings
+  BUCKET_PLUGINS_LOGOS: plugins-logos
+  BUCKET_APP_THUMBNAILS: app-thumbnails
+  BUCKET_CHAT_FILES: chat-files
+  BUCKET_DESKTOP_UPDATES: desktop-updates
+  BUCKET_SCREEN_FRAMES: screen-frames
+  BUCKET_AUDIO_DERIVED: audio-derived
+  BUCKET_BATCH_PIPELINE: batch-pipeline
+  BUCKET_FRAME_REQUESTS: frame-requests
+  BUCKET_FRAME_REQUESTS_TEMPORARY: frame-requests-temporary
+  SYNC_BACKFILL_INLINE_ENABLED: "true"
+  SYNC_BACKFILL_ADMISSION_LIMITS: "false"
+  UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: "false"
+  SYNC_SAFETY_WAL_DEDUPE_ENABLED: "true"
+  SYNC_SAFETY_WAL_EDGE_TILES: "true"
+  SYNC_SAFETY_WAL_CUT_S1_UNTRIMMED: "true"
+  SYNC_SAFETY_WAL_RAW_LIVE: "true"
+  SYNC_SAFETY_WAL_TILE_CLOCK: "true"
+  LIVE_TEXT_CAPTURE_CLOCK: "true"
+  PUSHER_IDLE_RUN_FLUSH_SECONDS: "10"
+  LIVE_CAPTURE_WINDOW_MERGE_UNION: "true"
+  LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: "true"
+  LIVE_CAPTURE_WINDOW_MERGE_PRESERVATION: "true"
+  AUDIO_TIMELINE_INTERIOR_START_SNAP_SECONDS: "0.4"
+  AUDIO_TIMELINE_INTERIOR_GAP_BRIDGE_SECONDS: "2.0"
+  SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: "true"
+  SYNC_DURABLE_STATUS_RECONCILIATION: "true"
+  SYNC_BACKFILL_MAX_AGE_SECONDS: "5184000"
+  QUIET_EMPTY_EXIT_ENABLED: "true"
+  LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: "true"
+  SERVER_BATCH_ONLY_ENABLED: "false"
+  HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED: "false"
+  MEMORY_IMPORT_LEGACY_MEMORIES: "true"
+  FREE_CHAT_QUESTIONS_PER_MONTH: "1000000000"
+  REVIEW_SURFACE_MODE: "on"
+  HTTP_POST_TIMEOUT: "175"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  VECLIB_MAXIMUM_THREADS: "1"
+  NUMEXPR_NUM_THREADS: "1"
+  UVICORN_TIMEOUT_KEEP_ALIVE: "30"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-omi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres-password}
+      POSTGRES_DB: ${POSTGRES_DB:-omi}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-omi} -d $${POSTGRES_DB:-omi}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kor:
+    build:
+      context: ./services/kor
+      network: host
+    image: omi-selfhost-kor:local
+    restart: unless-stopped
+    environment:
+      KORD_PG_DSN: postgres://${POSTGRES_USER:-omi}:${POSTGRES_PASSWORD:-change-me-postgres-password}@postgres:5432/${POSTGRES_DB:-omi}?sslmode=disable
+      KORD_LISTEN: 0.0.0.0:6565
+      KORD_METRICS: 127.0.0.1:6566
+      KORD_ALLOW_PUBLIC_BIND: "1"
+      KORD_LOG: warn
+      KOR_APPLY_INDEXES: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 6565 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  typesense:
+    image: typesense/typesense:27.1
+    restart: unless-stopped
+    command:
+      [
+        "--data-dir",
+        "/data",
+        "--api-key",
+        "${TYPESENSE_API_KEY:-change-me-typesense-key}",
+        "--enable-cors",
+        "--peering-address",
+        "127.0.0.1",
+      ]
+    volumes:
+      - typesense_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/8108 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q 'ok' <&3",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    restart: unless-stopped
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+
+  pinecone-qdrant:
+    build:
+      context: ./services/pinecone-qdrant
+      network: host
+    image: omi-selfhost-pinecone-qdrant:local
+    restart: unless-stopped
+    environment:
+      PINECONE_HOST: 0.0.0.0
+      PINECONE_PORT: "8090"
+      QDRANT_URL: http://qdrant:6333
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+      PINECONE_INDEX_NAME: ${PINECONE_INDEX_NAME:-omi-local}
+      PINECONE_PUBLIC_URL: http://pinecone-qdrant:8090
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 12
+
+  llm-shim:
+    build:
+      context: ./services/llm-shim
+      network: host
+    image: omi-selfhost-llm-shim:local
+    restart: unless-stopped
+    environment:
+      SHIM_HOST: 0.0.0.0
+      SHIM_PORT: "8085"
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-local}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:32b}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+      EMBED_BASE_URL: ${EMBED_BASE_URL:-${LLM_BASE_URL:-http://host.docker.internal:11434/v1}}
+      EMBED_API_KEY: ${EMBED_API_KEY:-${LLM_API_KEY:-local}}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+      SHIM_FILES_DIR: /data/files
+    volumes:
+      - llm_shim_files:/data/files
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 12
+
+  tts-kokoro:
+    build:
+      context: ./services/tts-kokoro
+      network: host
+    image: omi-selfhost-tts-kokoro:local
+    restart: unless-stopped
+    environment:
+      TTS_HOST: 0.0.0.0
+      TTS_PORT: "8095"
+      TTS_MODE: ${TTS_MODE:-local}
+      TTS_EXTERNAL_URL: ${TTS_EXTERNAL_URL:-}
+      TTS_EXTERNAL_API_KEY: ${TTS_EXTERNAL_API_KEY:-}
+      KOKORO_CACHE_DIR: /data/kokoro-cache
+    volumes:
+      - kokoro_cache:/data/kokoro-cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8095/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 120s
+      retries: 24
+
+  speech:
+    build:
+      context: ./services/speech
+      network: host
+    image: omi-selfhost-speech:local
+    restart: unless-stopped
+    environment:
+      SPEECH_HOST: 0.0.0.0
+      SPEECH_PORT: "8080"
+      SPEECH_ROLE: all
+      STT_MODE: ${STT_MODE:-local}
+      STT_MODEL: ${STT_MODEL:-whisper-large-v3-turbo}
+      STT_DEVICE: ${STT_DEVICE:-auto}
+      STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-auto}
+      STT_EXTERNAL_URL: ${STT_EXTERNAL_URL:-}
+      STT_EXTERNAL_API_KEY: ${STT_EXTERNAL_API_KEY:-}
+      LID_ENABLED: "true"
+      EMBEDDING_ENABLED: "true"
+    volumes:
+      - speech_hf_cache:/data/hf-cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 180s
+      retries: 36
+
+  scheduler:
+    <<: *omi-runtime-build
+    restart: unless-stopped
+    user: "0:0"
+    command: ["python3", "/opt/scheduler/scheduler.py"]
+    environment:
+      <<: *omi-common-env
+      SCHEDULER_PORT: "8099"
+      MEMORY_MAINTENANCE_INTERVAL_SECONDS: ${MEMORY_MAINTENANCE_INTERVAL_SECONDS:-300}
+      ENRICHMENT_PULL_INTERVAL_SECONDS: ${ENRICHMENT_PULL_INTERVAL_SECONDS:-15}
+      V3_RECONCILE_INTERVAL_SECONDS: ${V3_RECONCILE_INTERVAL_SECONDS:-20}
+      DAILY_SUMMARY_INTERVAL_SECONDS: ${DAILY_SUMMARY_INTERVAL_SECONDS:-900}
+      DAILY_SUMMARY_HOUR: ${DAILY_SUMMARY_HOUR:-21}
+      DAILY_SUMMARY_TIMEZONE: ${DAILY_SUMMARY_TIMEZONE:-UTC}
+    volumes:
+      - omi_state:/data/omi-state
+    depends_on:
+      kor:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      typesense:
+        condition: service_healthy
+      pinecone-qdrant:
+        condition: service_healthy
+      llm-shim:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8099/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 20
+
+  omi-pusher:
+    <<: *omi-backend-base-build
+    restart: unless-stopped
+    command:
+      [
+        "uvicorn",
+        "pusher.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--ws-ping-interval",
+        "20",
+        "--ws-ping-timeout",
+        "20",
+        "--timeout-graceful-shutdown",
+        "30",
+      ]
+    environment:
+      <<: *omi-common-env
+      PORT: "8080"
+    volumes:
+      - omi_state:/data/omi-state
+    depends_on:
+      scheduler:
+        condition: service_healthy
+      speech:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 24
+
+  omi-finalizer:
+    <<: *omi-runtime-build
+    restart: unless-stopped
+    command:
+      [
+        "uvicorn",
+        "asgi_shim:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--loop",
+        "uvloop",
+        "--timeout-graceful-shutdown",
+        "60",
+      ]
+    environment:
+      <<: *omi-common-env
+      OMI_ROLE: workers
+      LISTEN_FINALIZATION_DISPATCH_MODE: cloud_tasks
+      SYNC_TASKS_PROJECT: omi-selfhost
+      SYNC_TASKS_LOCATION: us-local1
+      LISTEN_FINALIZATION_TASKS_QUEUE: conversation-finalization
+      LISTEN_FINALIZATION_TASKS_HANDLER_URL: http://127.0.0.1:8080/v1/conversation-finalization-jobs/run
+      LISTEN_FINALIZATION_TASKS_INVOKER_SA: omi-finalizer@omi-selfhost.iam.gserviceaccount.com
+      LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS: "5"
+      LISTEN_QUIET_REPLAY_CONCURRENCY: "1"
+      LISTEN_FINALIZATION_RECONCILE_LIMIT: "10"
+      LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: "true"
+      LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS: "900"
+      HTTP_LISTEN_FINALIZATION_RUN_TIMEOUT: "1500"
+    volumes:
+      - omi_state:/data/omi-state
+    depends_on:
+      scheduler:
+        condition: service_healthy
+      speech:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 24
+
+  omi-backend:
+    <<: *omi-runtime-build
+    restart: unless-stopped
+    command:
+      [
+        "uvicorn",
+        "asgi_shim:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--loop",
+        "uvloop",
+        "--timeout-graceful-shutdown",
+        "60",
+      ]
+    ports:
+      - "${OMI_BACKEND_BIND_HOST:-127.0.0.1}:${OMI_BACKEND_PORT:-8000}:8080"
+    environment:
+      <<: *omi-common-env
+      OMI_ROLE: all
+      SYNC_TASKS_PROJECT: omi-selfhost
+      SYNC_TASKS_LOCATION: us-local1
+      SYNC_TASKS_OIDC_AUDIENCE: http://omi-backend:8080/v2/sync-jobs/run
+      SYNC_TASKS_INVOKER_SA: omi-scheduler@omi-selfhost.iam.gserviceaccount.com
+      ENRICHMENT_TASKS_OIDC_AUDIENCE: http://omi-backend:8080/v2/enrichment/run
+      ENRICHMENT_TASKS_INVOKER_SA: omi-scheduler@omi-selfhost.iam.gserviceaccount.com
+      AUDIO_MERGE_TASKS_QUEUE: audio-merge
+      AUDIO_MERGE_HANDLER_URL: http://127.0.0.1:8080/v2/audio-merge-jobs/run
+    volumes:
+      - omi_state:/data/omi-state
+    depends_on:
+      scheduler:
+        condition: service_healthy
+      speech:
+        condition: service_healthy
+      tts-kokoro:
+        condition: service_healthy
+      omi-pusher:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 24
+
+volumes:
+  postgres_data:
+  redis_data:
+  typesense_data:
+  qdrant_data:
+  llm_shim_files:
+  kokoro_cache:
+  speech_hf_cache:
+  omi_state:
