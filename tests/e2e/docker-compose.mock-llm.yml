@@ -1,0 +1,45 @@
+services:
+  mock-llm:
+    build:
+      context: ./tests/e2e
+      dockerfile: Dockerfile.mock-llm
+      network: host
+    image: omi-selfhost-mock-llm:local
+    restart: unless-stopped
+    environment:
+      MOCK_LLM_PORT: "11434"
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+      MOCK_LLM_LOG_REQUESTS: ${MOCK_LLM_LOG_REQUESTS:-0}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:11434/health', timeout=2)",
+        ]
+      interval: 2s
+      timeout: 2s
+      start_period: 2s
+      retries: 15
+
+  llm-shim:
+    environment:
+      LLM_BASE_URL: http://mock-llm:11434/v1
+      LLM_API_KEY: mock-local
+      LLM_MODEL: mock-omi-llm
+      EMBED_BASE_URL: http://mock-llm:11434/v1
+      EMBED_API_KEY: mock-local
+      EMBED_MODEL: mock-omi-embed
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+    depends_on:
+      mock-llm:
+        condition: service_healthy
+
+  speech:
+    environment:
+      STT_MODEL: ${STT_MODEL:-whisper-base.en}
+
+  scheduler:
+    environment:
+      MEMORY_MAINTENANCE_INTERVAL_SECONDS: ${MEMORY_MAINTENANCE_INTERVAL_SECONDS:-10}

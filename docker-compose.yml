@@ -67,7 +67,8 @@ x-omi-common-env: &omi-common-env
   HOSTED_PUSHER_API_URL: http://omi-pusher:8080
   OMI_HARNESS_STATE_ROOT: /data/omi-state
   OMI_LOCAL_STORAGE_ROOT: /data/omi-state/storage
-  OMI_LOCAL_STORAGE_BASE_URL: ${OMI_PUBLIC_URL:-http://localhost:8000}/_local/storage
+  OMI_LOCAL_STORAGE_BASE_URL: http://omi-backend:8080/_local/storage
+  OMI_LOCAL_STORAGE_PHONE_HOSTS: ${OMI_LOCAL_STORAGE_PHONE_HOSTS:-localhost:8000,127.0.0.1:8000}
   OMI_LOCAL_STORAGE_ABSOLUTE_NAMES: "true"
   OMI_LOCAL_ACCOUNT_STORAGE_PURGE: "true"
   OMI_V3_SPEAKER_AUDIO_ALIASES: "true"

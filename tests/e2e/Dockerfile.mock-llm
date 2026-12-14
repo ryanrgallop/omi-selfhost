@@ -1,0 +1,7 @@
+FROM python:3.11-slim-bookworm
+
+WORKDIR /opt/e2e
+COPY mock_llm.py /opt/e2e/mock_llm.py
+
+EXPOSE 11434
+CMD ["python3", "/opt/e2e/mock_llm.py"]
