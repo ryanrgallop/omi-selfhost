@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import wave
 from typing import Dict, List, Tuple
 from urllib.parse import quote
@@ -115,6 +116,12 @@ def test_health_and_batch_metrics(base_url: str, expected_mode: str):
     assert hdata["stt_mode"] == expected_mode
     assert hdata["lid_enabled"] is True
     assert hdata["embedding_enabled"] is True
+    if expected_mode == "local":
+        assert hdata["stt_device"] == "cpu"
+        assert hdata["stt_compute_type"] == "int8"
+        assert isinstance(hdata["stt_cpu_threads"], int) and hdata["stt_cpu_threads"] >= 1
+    else:
+        assert hdata["stt_device"] == "external"
 
     metrics = httpx.get(f"{base_url}/batch/metrics", timeout=10)
     assert metrics.status_code == 200
@@ -225,6 +232,8 @@ def test_transcription_and_diarization_two_speakers(
     keyterms_header = quote(json.dumps(["Maple Street", "Omi"]))
 
     # 1. Window lane (/v1/transcribe)
+    audio_seconds = len(two_speaker_audio["full_pcm"]) / float(SAMPLE_RATE * 2)
+    t_v1 = time.monotonic()
     v1 = httpx.post(
         f"{base_url}/v1/transcribe",
         files={"file": ("dialogue.wav", two_speaker_audio["full_wav"], "audio/wav")},
@@ -235,12 +244,14 @@ def test_transcription_and_diarization_two_speakers(
         },
         timeout=60,
     )
+    v1_elapsed = time.monotonic() - t_v1
     assert v1.status_code == 200, v1.text
     v1_data = v1.json()
     assert len(v1_data["text"].strip()) > 15
     assert len(v1_data["segments"]) >= 2
 
     # 2. Prerecorded + diarized (/v2/transcribe)
+    t_v2 = time.monotonic()
     v2 = httpx.post(
         f"{base_url}/v2/transcribe",
         files={"file": ("dialogue.wav", two_speaker_audio["full_wav"], "audio/wav")},
@@ -248,7 +259,24 @@ def test_transcription_and_diarization_two_speakers(
         headers={"X-Omi-Lab-Keyterms": keyterms_header},
         timeout=60,
     )
+    v2_elapsed = time.monotonic() - t_v2
     assert v2.status_code == 200, v2.text
+    if expected_mode == "local":
+        v1_rtf = v1_elapsed / audio_seconds
+        v2_rtf = v2_elapsed / audio_seconds
+        health = httpx.get(f"{base_url}/health", timeout=10).json()
+        print(
+            f"\n[CPU STT timing] model={health.get('stt_model')} "
+            f"device={health.get('stt_device')} compute={health.get('stt_compute_type')} "
+            f"threads={health.get('stt_cpu_threads')} audio={audio_seconds:.2f}s "
+            f"v1_wall={v1_elapsed:.2f}s (RTF={v1_rtf:.2f}x) "
+            f"v2_wall={v2_elapsed:.2f}s (RTF={v2_rtf:.2f}x)",
+            flush=True,
+        )
+        assert v1_rtf < 1.0, (
+            f"CPU live-window transcription slower than real-time: "
+            f"{v1_elapsed:.2f}s for {audio_seconds:.2f}s audio (RTF={v1_rtf:.2f}x)"
+        )
     v2_data = v2.json()
     text_lower = v2_data["text"].lower()
     assert any(word in text_lower for word in ("maple", "kitchen", "offer", "lender", "street")), (

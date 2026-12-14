@@ -28,4 +28,8 @@ import local_cloud_tasks  # noqa: E402
 
 local_cloud_tasks.install()
 
+import daily_summary_defaults  # noqa: E402
+
+daily_summary_defaults.install_backend_defaults()
+
 from main import app  # noqa: E402,F401

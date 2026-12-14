@@ -1,0 +1,40 @@
+# NVIDIA CUDA Compose overlay for Linux GPU hosts.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# Requires:
+#   - Linux host with an NVIDIA GPU and the NVIDIA Container Toolkit installed.
+#   - Set GPU_TORCH_FLAVOR=cu128 in .env for Blackwell (RTX 50-series) GPUs.
+#
+# Accelerates the bundled speech service on CUDA:
+#   - faster-whisper STT (whisper-large-v3-turbo, float16)
+#   - WeSpeaker speaker embeddings / diarization (PyTorch CUDA)
+#   - Whisper-base language gate (PyTorch CUDA)
+#
+# See docs/GPU.md for setup, VRAM sizing, and measured CPU vs GPU/MLX timings.
+
+services:
+  speech:
+    build:
+      context: ./services/speech
+      network: host
+      args:
+        TORCH_FLAVOR: ${GPU_TORCH_FLAVOR:-cu126}
+    image: omi-selfhost-speech:gpu-${GPU_TORCH_FLAVOR:-cu126}
+    environment:
+      STT_MODE: ${GPU_STT_MODE:-local}
+      STT_MODEL: ${GPU_STT_MODEL:-whisper-large-v3-turbo}
+      STT_DEVICE: ${GPU_STT_DEVICE:-cuda}
+      STT_COMPUTE_TYPE: ${GPU_STT_COMPUTE_TYPE:-float16}
+      SPEECH_MAX_CONCURRENCY: ${GPU_SPEECH_MAX_CONCURRENCY:-2}
+      LID_DEVICE: ${GPU_LID_DEVICE:-cuda}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${GPU_COUNT:-1}
+              capabilities: [gpu]

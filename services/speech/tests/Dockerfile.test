@@ -28,4 +28,4 @@ RUN pip install --no-cache-dir \
 COPY mock_external_stt.py /tests/mock_external_stt.py
 COPY test_speech.py /tests/test_speech.py
 
-CMD ["pytest", "-v", "/tests/test_speech.py"]
+CMD ["pytest", "-v", "-s", "/tests/test_speech.py"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
@@ -173,6 +174,9 @@ class SpeechTranscriber:
         self._lock = threading.Lock()
         self._client: Optional[httpx.Client] = None
         self._external_url: str = ""
+        self.device: Optional[str] = None
+        self.compute_type: Optional[str] = None
+        self.cpu_threads: Optional[int] = None
         self.ready = False
 
     def load(self) -> None:
@@ -186,6 +190,9 @@ class SpeechTranscriber:
                     pool=10.0,
                 )
             )
+            self.device = "external"
+            self.compute_type = None
+            self.cpu_threads = None
             self.ready = True
             logger.info("STT configured in external mode -> %s", self._external_url)
             return
@@ -203,12 +210,32 @@ class SpeechTranscriber:
 
         model_id = resolve_local_model_name(self.config.stt_model)
         kwargs: Dict[str, Any] = {"device": device, "compute_type": compute_type}
-        if self.config.stt_cpu_threads > 0:
-            kwargs["cpu_threads"] = self.config.stt_cpu_threads
+        cpu_threads: Optional[int] = None
+        if device == "cpu":
+            # Image sets OMP_NUM_THREADS=1 to avoid BLAS oversubscription; default CTranslate2
+            # explicitly to min(4, cpu_count) unless STT_CPU_THREADS overrides it.
+            cpu_threads = (
+                self.config.stt_cpu_threads
+                if self.config.stt_cpu_threads > 0
+                else min(4, max(1, os.cpu_count() or 1))
+            )
+            kwargs["cpu_threads"] = cpu_threads
+        elif self.config.stt_cpu_threads > 0:
+            cpu_threads = self.config.stt_cpu_threads
+            kwargs["cpu_threads"] = cpu_threads
 
         self._model = WhisperModel(model_id, **kwargs)
+        self.device = device
+        self.compute_type = compute_type
+        self.cpu_threads = cpu_threads
         self.ready = True
-        logger.info("Loaded local faster-whisper model %s (device=%s, compute=%s)", model_id, device, compute_type)
+        logger.info(
+            "Loaded local faster-whisper model %s (device=%s, compute=%s, cpu_threads=%s)",
+            model_id,
+            device,
+            compute_type,
+            cpu_threads,
+        )
 
     def close(self) -> None:
         if self._client is not None:

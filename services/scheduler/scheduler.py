@@ -94,6 +94,18 @@ def _init_backend_runtime() -> None:
             firebase_admin.initialize_app(options={"projectId": project_id})
 
 
+    import daily_summary_defaults
+
+    defaults = daily_summary_defaults.load_from_env()
+    daily_summary_defaults.save_shared_defaults(defaults)
+    daily_summary_defaults.install_backend_defaults(defaults)
+    logger.info(
+        "event=daily_summary_defaults hour=%d time_zone=%s",
+        defaults.hour,
+        defaults.time_zone,
+    )
+
+
 def _list_user_ids() -> list[str]:
     from database._client import get_firestore_client
 
@@ -252,13 +264,26 @@ async def run_v3_reconcile_once() -> dict[str, str]:
     return outcomes
 
 
-async def run_daily_summary_once() -> None:
+async def run_daily_summary_once() -> dict[str, Any]:
+    import daily_summary_defaults
     from utils.other.notifications import should_run_job, start_cron_job
     from utils.redis_memory_health import run_scheduled_check
 
+    defaults = daily_summary_defaults.load_from_env()
+    daily_summary_defaults.install_backend_defaults(defaults)
+    seeded = daily_summary_defaults.seed_missing_daily_summary_defaults(defaults)
+    if seeded:
+        logger.info(
+            "event=daily_summary_defaults_seeded count=%d hour=%d time_zone=%s users=%s",
+            len(seeded),
+            defaults.hour,
+            defaults.time_zone,
+            seeded,
+        )
     if should_run_job():
         await start_cron_job()
     run_scheduled_check()
+    return {"seeded": seeded, "hour": defaults.hour, "time_zone": defaults.time_zone}
 
 
 class _HealthState:
@@ -442,8 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(asyncio.run(run_v3_reconcile_once())))
         return 0
     if args.once == "daily-summary":
-        asyncio.run(run_daily_summary_once())
-        print(json.dumps({"status": "ok"}))
+        summary = asyncio.run(run_daily_summary_once())
+        print(json.dumps({"status": "ok", **summary}))
         return 0
     return 2
 

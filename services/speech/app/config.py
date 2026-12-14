@@ -76,7 +76,7 @@ class SpeechConfig:
             port=_env_int("SPEECH_PORT", 8080),
             role=role,
             stt_mode=stt_mode,
-            stt_model=os.getenv("STT_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo",
+            stt_model=os.getenv("STT_MODEL", "whisper-small").strip() or "whisper-small",
             stt_device=os.getenv("STT_DEVICE", "auto").strip().lower() or "auto",
             stt_compute_type=os.getenv("STT_COMPUTE_TYPE", "auto").strip().lower() or "auto",
             stt_cpu_threads=_env_int("STT_CPU_THREADS", 0),

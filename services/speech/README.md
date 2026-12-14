@@ -22,9 +22,10 @@ Set `SPEECH_ROLE` to run everything in one container (`all`, default) or isolate
 | `SPEECH_PORT` | `8080` | Listen port (`omi-backend` expects `8080` for window replicas) |
 | `SPEECH_ROLE` | `all` | `all`, `stt`, `embedding`, or `lid` |
 | `STT_MODE` | `local` | `local` (`faster-whisper`) or `external` (`STT_EXTERNAL_URL`) |
-| `STT_MODEL` | `whisper-large-v3-turbo` | Local `faster-whisper` model name/path or external model ID |
+| `STT_MODEL` | `whisper-small` | Local `faster-whisper` model name/path (`whisper-base`, `whisper-small`, `whisper-large-v3-turbo`) or external model ID |
 | `STT_DEVICE` | `auto` | `auto`, `cpu`, or `cuda` |
 | `STT_COMPUTE_TYPE` | `auto` | `auto`, `int8`, `float16`, `float32` |
+| `STT_CPU_THREADS` | `0` (auto: `min(4, cpu_count)`) | Explicit CTranslate2 CPU threads (`0` auto-selects up to 4 threads on CPU) |
 | `STT_VAD_FILTER` | `false` | Enable CTranslate2 Silero VAD pre-filter in local mode |
 | `STT_EXTERNAL_URL` | `""` | External STT base URL or `/v1/audio/transcriptions` URL |
 | `STT_EXTERNAL_API_KEY` | `""` | Optional bearer token for `STT_EXTERNAL_URL` |
@@ -39,8 +40,12 @@ Set `SPEECH_ROLE` to run everything in one container (`all`, default) or isolate
 | `SPEAKER_EMBEDDING_EXTERNAL_URL` | `""` | Optional external embedding service URL |
 | `SPEAKER_AHC_THRESHOLD` | `0.55` | Cosine distance clustering threshold |
 
+## CUDA Build (Linux NVIDIA GPU)
+
+Pass `--build-arg TORCH_FLAVOR=cu126` (or `cu128` for Blackwell GPUs) when building the image, or use the root `docker-compose.gpu.yml` overlay (`docs/GPU.md`).
+
 ## Verification
 
 ```bash
-COMPOSE_PROJECT_NAME=omi-ci-oss-7 bash services/speech/tests/run.sh
+COMPOSE_PROJECT_NAME=omi-ci-speech bash services/speech/tests/run.sh
 ```

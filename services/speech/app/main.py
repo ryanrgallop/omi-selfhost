@@ -105,6 +105,9 @@ def create_app(config: Optional[SpeechConfig] = None) -> FastAPI:
             "role": cfg.role,
             "stt_mode": cfg.stt_mode if cfg.mounts_stt else "disabled",
             "stt_model": cfg.stt_model if cfg.mounts_stt else None,
+            "stt_device": transcriber.device if (cfg.mounts_stt and transcriber is not None) else None,
+            "stt_compute_type": transcriber.compute_type if (cfg.mounts_stt and transcriber is not None) else None,
+            "stt_cpu_threads": transcriber.cpu_threads if (cfg.mounts_stt and transcriber is not None) else None,
             "lid_enabled": cfg.mounts_lid,
             "embedding_enabled": cfg.mounts_embedding,
         }

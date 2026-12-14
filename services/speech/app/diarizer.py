@@ -11,7 +11,8 @@ from .embedding import SpeakerEmbedder
 
 logger = logging.getLogger("speech.diarizer")
 
-MIN_SEGMENT_DURATION = 0.6
+MIN_SEGMENT_DURATION = 1.0
+FALLBACK_MIN_SEGMENT_DURATION = 0.6
 
 
 def _to_valid_vector(raw: Any) -> Optional[np.ndarray]:
@@ -80,14 +81,22 @@ def _assign_speaker_labels(
             ordinals[label] = len(ordinals)
 
     speaker_by_seg = {index: ordinals[label] for index, label in zip(embedded_indices, labels)}
-    centers = [(float(segments[idx]["start"]) + float(segments[idx]["end"])) / 2.0 for idx in embedded_indices]
+    spans = [(float(segments[idx]["start"]), float(segments[idx]["end"])) for idx in embedded_indices]
 
     for index, seg in enumerate(segments):
         if index in speaker_by_seg:
             seg["speaker"] = f"SPEAKER_{speaker_by_seg[index]}"
             continue
-        center = (float(seg["start"]) + float(seg["end"])) / 2.0
-        nearest = min(range(len(centers)), key=lambda k: abs(centers[k] - center))
+        seg_start = float(seg["start"])
+        seg_end = float(seg["end"])
+        seg_center = (seg_start + seg_end) / 2.0
+
+        def _distance_key(k: int) -> tuple[float, float]:
+            e_start, e_end = spans[k]
+            gap = max(0.0, seg_start - e_end, e_start - seg_end)
+            return (gap, abs((e_start + e_end) / 2.0 - seg_center))
+
+        nearest = min(range(len(spans)), key=_distance_key)
         seg["speaker"] = f"SPEAKER_{speaker_by_seg[embedded_indices[nearest]]}"
 
 
@@ -114,10 +123,15 @@ def diarize_segments(
     embeddings: List[np.ndarray] = []
     embedded_indices: List[int] = []
 
+    has_long_segment = any(
+        float(seg.get("end", 0.0)) - float(seg.get("start", 0.0)) >= MIN_SEGMENT_DURATION for seg in segments
+    )
+    min_dur = MIN_SEGMENT_DURATION if has_long_segment else FALLBACK_MIN_SEGMENT_DURATION
+
     for index, seg in enumerate(segments):
         start = float(seg.get("start", 0.0))
         end = float(seg.get("end", start))
-        if end - start < MIN_SEGMENT_DURATION:
+        if end - start < min_dur:
             continue
         try:
             seg_wav = slice_wav_bytes(wav_bytes, start, end)

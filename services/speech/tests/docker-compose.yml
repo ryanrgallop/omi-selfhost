@@ -18,7 +18,7 @@ services:
       SPEECH_PORT: "8080"
       SPEECH_ROLE: all
       STT_MODE: local
-      STT_MODEL: tiny
+      STT_MODEL: ${SPEECH_TEST_STT_MODEL:-whisper-small}
       STT_DEVICE: cpu
       STT_COMPUTE_TYPE: int8
       LID_ENABLED: "true"

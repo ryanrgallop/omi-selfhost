@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
 ARG PYTHON_BASE_IMAGE=python:3.11-slim-bookworm
+ARG TORCH_FLAVOR=cpu
 
 FROM ${PYTHON_BASE_IMAGE}
+ARG TORCH_FLAVOR=cpu
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -22,12 +24,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+RUN pip install --no-cache-dir --index-url "https://download.pytorch.org/whl/${TORCH_FLAVOR}" \
     "torch==2.8.0" "torchaudio==2.8.0"
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
-    pip install --no-cache-dir --no-deps "pyannote-audio==4.0.3"
+    pip install --no-cache-dir --no-deps "pyannote-audio==4.0.3" && \
+    if [ "${TORCH_FLAVOR}" != "cpu" ]; then \
+      python3 -c 'import glob, pathlib; libs = sorted(set(glob.glob("/usr/local/lib/python*/site-packages/nvidia/*/lib"))); pathlib.Path("/etc/ld.so.conf.d/nvidia-pip.conf").write_text("\n".join(libs) + "\n")' && \
+      ldconfig; \
+    fi
 
 COPY app/ /app/app/
 
