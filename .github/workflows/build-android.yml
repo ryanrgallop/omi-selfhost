@@ -1,0 +1,80 @@
+name: Build Self-Hosted Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "Self-hosted Omi backend URL (e.g. https://omi.example.com)"
+        required: true
+        type: string
+      mode:
+        description: "Flutter build mode"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - profile
+          - debug
+      arch:
+        description: "Target Android ABI"
+        required: true
+        default: "arm64"
+        type: choice
+        options:
+          - arm64
+          - arm32
+          - x86_64
+          - all
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Gradle artifacts
+        uses: actions/cache@v4
+        with:
+          path: /tmp/gradle-cache
+          key: android-gradle-${{ hashFiles('patches/upstream.env', 'mobile/patches/*.patch') }}
+          restore-keys: |
+            android-gradle-
+
+      - name: Build Android builder image
+        run: |
+          source patches/upstream.env
+          docker build \
+            --platform linux/amd64 \
+            -f mobile/Dockerfile \
+            --build-arg "OMI_UPSTREAM_REPO=${OMI_UPSTREAM_REPO}" \
+            --build-arg "OMI_UPSTREAM_SHA=${OMI_UPSTREAM_SHA}" \
+            -t omi-selfhost-android-builder:ci \
+            .
+
+      - name: Build and verify APK
+        run: |
+          mkdir -p dist /tmp/gradle-cache
+          docker run --rm --platform linux/amd64 \
+            -v "${{ github.workspace }}/dist:/out" \
+            -v "/tmp/gradle-cache:/root/.gradle" \
+            omi-selfhost-android-builder:ci \
+            --api-url "${{ inputs.api_url }}" \
+            --mode "${{ inputs.mode }}" \
+            --arch "${{ inputs.arch }}" \
+            --gradle-xmx 4096m \
+            --out "/out/omi-selfhost-${{ inputs.mode }}-${{ inputs.arch }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: omi-selfhost-android-${{ inputs.mode }}-${{ inputs.arch }}
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+          if-no-files-found: error

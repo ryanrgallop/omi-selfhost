@@ -1,0 +1,1611 @@
+diff --git a/app/android/app/build.gradle b/app/android/app/build.gradle
+index 479ff02..f9f241b 100644
+--- a/app/android/app/build.gradle
++++ b/app/android/app/build.gradle
+@@ -126,6 +126,9 @@ android {
+         multiDexEnabled true
+         buildConfigField("String", "INTERCOM_APP_ID", "\"${env.getProperty('INTERCOM_APP_ID', '')}\"")
+         buildConfigField("String", "INTERCOM_ANDROID_API_KEY", "\"${env.getProperty('INTERCOM_ANDROID_API_KEY', '')}\"")
++        manifestPlaceholders += [
++            omiApiBaseUrl: (project.findProperty('omiApiBaseUrl') ?: System.getenv('OMI_API_BASE_URL') ?: env.getProperty('API_BASE_URL', '')).toString()
++        ]
+     }
+ 
+     signingConfigs {
+diff --git a/app/android/app/src/dev/AndroidManifest.xml b/app/android/app/src/dev/AndroidManifest.xml
+index 2edddbe..5a95318 100644
+--- a/app/android/app/src/dev/AndroidManifest.xml
++++ b/app/android/app/src/dev/AndroidManifest.xml
+@@ -1,5 +1,10 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <application>
++        <meta-data android:name="firebase_data_collection_default_enabled" android:value="false" />
++        <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false" />
++        <meta-data android:name="firebase_sessions_enabled" android:value="false" />
++        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
++        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
+         <activity android:name=".MainActivity">
+             <intent-filter>
+                 <action android:name="android.intent.action.VIEW" />
+diff --git a/app/android/app/src/main/AndroidManifest.xml b/app/android/app/src/main/AndroidManifest.xml
+index 4ec3e40..be77cba 100644
+--- a/app/android/app/src/main/AndroidManifest.xml
++++ b/app/android/app/src/main/AndroidManifest.xml
+@@ -236,5 +236,9 @@
+             android:stopWithTask="false"
+             android:exported="false" />
+ 
++        <meta-data
++            android:name="com.friend.ios.omi_api_base_url"
++            android:value="${omiApiBaseUrl}" />
++
+     </application>
+ </manifest>
+diff --git a/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt b/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
+index 1ae0d77..fbe66de 100644
+--- a/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
++++ b/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
+@@ -125,6 +125,15 @@ class MainActivity: FlutterActivity() {
+             result.success(true)
+         }
+ 
++        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/bg_service_lock").setMethodCallHandler { call, result ->
++            if (call.method != "release") { result.notImplemented(); return@setMethodCallHandler }
++            var released = 0
++            id.flutter.flutter_background_service.BackgroundService.lockStatic?.let { lock ->
++                while (lock.isHeld) { lock.release(); released++ }
++            }
++            result.success(released)
++        }
++
+         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler {
+             call, result ->
+             if(call.method == "setNotificationOnKillService"){
+diff --git a/app/lib/backend/preferences.dart b/app/lib/backend/preferences.dart
+index f36b241..e02ab80 100644
+--- a/app/lib/backend/preferences.dart
++++ b/app/lib/backend/preferences.dart
+@@ -54,6 +54,7 @@ class SharedPreferencesUtil {
+   static Map<String, String>? _testSecureFallback;
+ 
+   static const String _authTokenSecureKey = 'authToken';
++  static const String _selfhostRefreshTokenSecureKey = 'selfhostRefreshToken';
+   static const String _authTokenMigratedPrefsKey = 'authTokenSecureMigrated';
+ 
+   /// Plain prefs mirror for in-tree native readers (Android background socket).
+@@ -478,59 +479,78 @@ class SharedPreferencesUtil {
+   static bool _isDuplicateKeychainItem(PlatformException e) =>
+       e.details == _duplicateKeychainItem || (e.message?.contains('$_duplicateKeychainItem') ?? false);
+ 
+-  static Future<String?> _readSecureAuthToken() async {
++  static Future<String?> _readSecureKey(String key) async {
+     final fallback = _testSecureFallback;
+-    if (fallback != null) return fallback[_authTokenSecureKey];
++    if (fallback != null) return fallback[key];
+     final storage = _secureStorage;
+     if (storage == null) return null;
+-    return _runSecure<String>('read', () => storage.read(key: _authTokenSecureKey));
++    return _runSecure<String>('read', () => storage.read(key: key));
+   }
+ 
+-  static Future<bool> _writeSecureAuthToken(String value) async {
++  static Future<bool> _writeSecureKey(String key, String value) async {
+     final fallback = _testSecureFallback;
+     if (fallback != null) {
+-      fallback[_authTokenSecureKey] = value;
++      fallback[key] = value;
+       return true;
+     }
+     final storage = _secureStorage;
+     if (storage == null) return false;
+     final wrote = await _runSecure<bool>('write', () async {
+       try {
+-        await storage.write(key: _authTokenSecureKey, value: value);
++        await storage.write(key: key, value: value);
+       } on PlatformException catch (e) {
+         if (!_isDuplicateKeychainItem(e)) rethrow;
+         await storage.delete(
+-          key: _authTokenSecureKey,
++          key: key,
+           iOptions: _anyAccessibilityIos,
+           mOptions: _anyAccessibilityMacOs,
+         );
+-        await storage.write(key: _authTokenSecureKey, value: value);
++        await storage.write(key: key, value: value);
+       }
+       return true;
+     });
+     return wrote ?? false;
+   }
+ 
+-  static Future<void> _deleteSecureAuthToken() async {
++  static Future<void> _deleteSecureKey(String key) async {
+     final fallback = _testSecureFallback;
+     if (fallback != null) {
+-      fallback.remove(_authTokenSecureKey);
+-    } else {
+-      final storage = _secureStorage;
+-      if (storage != null) {
+-        await _runSecure<bool>('delete', () async {
+-          await storage.delete(
+-            key: _authTokenSecureKey,
+-            iOptions: _anyAccessibilityIos,
+-            mOptions: _anyAccessibilityMacOs,
+-          );
+-          return true;
+-        });
+-      }
++      fallback.remove(key);
++      return;
++    }
++    final storage = _secureStorage;
++    if (storage != null) {
++      await _runSecure<bool>('delete', () async {
++        await storage.delete(
++          key: key,
++          iOptions: _anyAccessibilityIos,
++          mOptions: _anyAccessibilityMacOs,
++        );
++        return true;
++      });
+     }
++  }
++
++  static Future<String?> _readSecureAuthToken() => _readSecureKey(_authTokenSecureKey);
++
++  static Future<bool> _writeSecureAuthToken(String value) => _writeSecureKey(_authTokenSecureKey, value);
++
++  static Future<void> _deleteSecureAuthToken() async {
++    await _deleteSecureKey(_authTokenSecureKey);
+     await _syncNativeAuthToken('');
+   }
+ 
++  static Future<String> getSelfhostRefreshToken() async =>
++      await _readSecureKey(_selfhostRefreshTokenSecureKey) ?? '';
++
++  static Future<void> setSelfhostRefreshToken(String value) async {
++    if (value.isEmpty) {
++      await _deleteSecureKey(_selfhostRefreshTokenSecureKey);
++    } else {
++      await _writeSecureKey(_selfhostRefreshTokenSecureKey, value);
++    }
++  }
++
+   /// Native Android still reads SharedPreferences. Mirror the live token there
+   /// under a dedicated key so background streaming survives the secure migration.
+   static Future<void> _syncNativeAuthToken(String value) async {
+@@ -1559,6 +1579,7 @@ class SharedPreferencesUtil {
+     final ownerUid = uid;
+     if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
+     authToken = '';
++    unawaited(setSelfhostRefreshToken(''));
+     tokenExpirationTime = 0;
+     uid = '';
+     email = '';
+@@ -1740,6 +1761,7 @@ class SharedPreferencesUtil {
+     _confirmedConversationDeletes.clear();
+     _authTokenCache = '';
+     await _deleteSecureAuthToken();
++    await _deleteSecureKey(_selfhostRefreshTokenSecureKey);
+     _appsListRevision++;
+     return await _preferences?.clear() ?? false;
+   }
+diff --git a/app/lib/env/env.dart b/app/lib/env/env.dart
+index a4c6f43..efca9c4 100644
+--- a/app/lib/env/env.dart
++++ b/app/lib/env/env.dart
+@@ -6,6 +6,8 @@ import 'environment_profile.dart';
+ 
+ abstract class Env {
+   static const productionApiBaseUrl = 'https://api.omi.me/';
++  static const selfhosted = bool.fromEnvironment('OMI_SELFHOSTED');
++  static const selfhostedAuth = bool.fromEnvironment('OMI_SELFHOST_AUTH', defaultValue: selfhosted);
+   static const _apiBaseUrlFromDefine = String.fromEnvironment('OMI_API_BASE_URL');
+   static const firebaseAuthEmulatorHost = String.fromEnvironment(
+     'OMI_FIREBASE_AUTH_EMULATOR_HOST',
+@@ -125,13 +127,19 @@ abstract class Env {
+ 
+   static String? get posthogApiKey => _instance.posthogApiKey;
+ 
++  static String _ensureTrailingSlash(String url) {
++    final trimmed = url.trim();
++    if (trimmed.isEmpty) return trimmed;
++    return trimmed.endsWith('/') ? trimmed : '$trimmed/';
++  }
++
+   // static String? get apiBaseUrl => 'https://omi-backend.ngrok.app/';
+   static String? get apiBaseUrl {
+     if (_apiBaseUrlOverride != null) return _apiBaseUrlOverride;
+-    if (_apiBaseUrlFromDefine.isNotEmpty) return _apiBaseUrlFromDefine;
++    if (_apiBaseUrlFromDefine.isNotEmpty) return _ensureTrailingSlash(_apiBaseUrlFromDefine);
+     final configuredApiBaseUrl = _instance.apiBaseUrl;
+     if (configuredApiBaseUrl != null && configuredApiBaseUrl.isNotEmpty) {
+-      return configuredApiBaseUrl;
++      return _ensureTrailingSlash(configuredApiBaseUrl);
+     }
+     return profile.defaultApiBaseUrl;
+   }
+@@ -185,6 +193,14 @@ abstract class Env {
+     final normalized = (configuredApiBaseUrl ?? apiBaseUrl ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+     final expected = effectiveProfile.defaultApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+ 
++    if (selfhosted) {
++      final uri = Uri.tryParse(normalized);
++      if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
++        throw StateError('Self-hosted builds require a valid http(s) API_BASE_URL (got "$normalized").');
++      }
++      return;
++    }
++
+     if (effectiveProfile == AppEnvironmentProfile.localDev) {
+       if (!_isLocalDevelopmentApi(normalized)) {
+         throw StateError(
+diff --git a/app/lib/env/physical_qualification.dart b/app/lib/env/physical_qualification.dart
+index 4cb3c1a..42e8f24 100644
+--- a/app/lib/env/physical_qualification.dart
++++ b/app/lib/env/physical_qualification.dart
+@@ -13,6 +13,9 @@ import 'package:omi/startup/boot_journal.dart';
+ class PhysicalQualification {
+   static const enabled = bool.fromEnvironment('OMI_PHYSICAL_QUALIFICATION');
+   static const fixtureUid = String.fromEnvironment('OMI_PHYSICAL_FIXTURE_UID');
++  static const labIsolated = bool.fromEnvironment('OMI_LAB_ISOLATED');
++  static bool get externalSdksOff =>
++      enabled || Env.selfhosted || (labIsolated && Env.profile == AppEnvironmentProfile.localDev);
+   static Future<void> _startupWrites = Future<void>.value();
+   static Future<void> _runtimeWrites = Future<void>.value();
+ 
+diff --git a/app/lib/main.dart b/app/lib/main.dart
+index 50a51cf..5b60b89 100644
+--- a/app/lib/main.dart
++++ b/app/lib/main.dart
+@@ -302,7 +302,7 @@ Future _init() async {
+     );
+   }
+ 
+-  if (Env.profile.usesFirebaseAuthEmulator) {
++  if (!Env.selfhostedAuth && Env.profile.usesFirebaseAuthEmulator) {
+     await PhysicalQualification.startupStage(
+       'auth_emulator',
+       () => FirebaseAuth.instance.useAuthEmulator(Env.firebaseAuthEmulatorHost, Env.firebaseAuthEmulatorPort),
+@@ -319,6 +319,9 @@ Future _init() async {
+   }
+ 
+   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
++  if (Env.selfhostedAuth) {
++    await PhysicalQualification.startupStage('selfhost_auth_restore', AuthService.instance.restoreSelfhostSession);
++  }
+   // Persisted override must be live before auth resolution and product traffic.
+   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+   // ConnectivityService snapshots its health-check URLs when ServiceManager
+@@ -369,10 +372,13 @@ Future _init() async {
+   );
+   if (isAuth) {
+     OnboardingSyncRuntime.wake();
+-    final firebaseUser = FirebaseAuth.instance.currentUser;
++    final firebaseUser = Env.selfhostedAuth ? null : FirebaseAuth.instance.currentUser;
+     PlatformManager.instance.analytics.identify(
+-      authMethod:
+-          firebaseUser == null || firebaseUser.providerData.isEmpty ? null : firebaseUser.providerData.first.providerId,
++      authMethod: Env.selfhostedAuth
++          ? 'selfhost'
++          : (firebaseUser == null || firebaseUser.providerData.isEmpty
++              ? null
++              : firebaseUser.providerData.first.providerId),
+       userCreatedAt: firebaseUser?.metadata.creationTime,
+     );
+     // Restore onboarding state from server if not already set locally
+@@ -382,7 +388,7 @@ Future _init() async {
+     }
+     // Fail-closed cutover gate before product traffic / offline uploads.
+     // Anonymous Firebase sessions are not cutover product owners.
+-    final bootstrapUser = FirebaseAuth.instance.currentUser;
++    final bootstrapUser = AuthService.instance.currentUser;
+     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
+       await PhysicalQualification.startupStage(
+         'bind_owner',
+@@ -411,13 +417,13 @@ Future _init() async {
+   }
+   if (isAuth) {
+     PlatformManager.instance.crashReporter.identifyUser(
+-      FirebaseAuth.instance.currentUser?.email ?? '',
++      AuthService.instance.currentUser?.email ?? SharedPreferencesUtil().email,
+       SharedPreferencesUtil().fullName,
+       SharedPreferencesUtil().uid,
+     );
+   }
+   if (!PhysicalQualification.enabled) {
+-    AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);
++    AnalyticsManager().bindIdentity(AuthService.instance.currentUid);
+   } else {
+     FlutterError.onError = (details) {
+       unawaited(PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack));
+@@ -633,7 +639,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+     }
+     // Apply fresh cutover control before waking WAL recovery so a stale
+     // legacy/allow projection cannot admit one offline upload.
+-    final resumeUser = FirebaseAuth.instance.currentUser;
++    final resumeUser = AuthService.instance.currentUser;
+     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
+     await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+     SyncReconciler.instance.onForeground();
+diff --git a/app/lib/mobile/mobile_app.dart b/app/lib/mobile/mobile_app.dart
+index d644a78..3b15996 100644
+--- a/app/lib/mobile/mobile_app.dart
++++ b/app/lib/mobile/mobile_app.dart
+@@ -56,7 +56,7 @@ class _MobileAppState extends State<MobileApp> {
+           // navigator replacements cannot bypass enforcement, and product
+           // widgets are not constructed while blocked.
+           return AccountDeletionGate(
+-            key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
++            key: ValueKey(authProvider.currentUid ?? SharedPreferencesUtil().uid),
+             check: authProvider.checkAccountDeletion,
+             onFinished: () =>
+                 Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false),
+diff --git a/app/lib/pages/onboarding/auth.dart b/app/lib/pages/onboarding/auth.dart
+index 771cbb8..255f8bb 100644
+--- a/app/lib/pages/onboarding/auth.dart
++++ b/app/lib/pages/onboarding/auth.dart
+@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
+ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+ import 'package:provider/provider.dart';
+ 
++import 'package:omi/env/env.dart';
+ import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+ import 'package:omi/providers/auth_provider.dart';
++import 'package:omi/services/auth/selfhost_auth_service.dart';
+ import 'package:omi/ui/ui.dart';
+ import 'package:omi/utils/l10n_extensions.dart';
+ 
+@@ -24,6 +26,13 @@ class AuthComponent extends StatefulWidget {
+ class _AuthComponentState extends State<AuthComponent> {
+   final _buttonsTop = GlobalKey();
+   late final VoidCallback _releaseFeedbackClearance;
++  final _emailController = TextEditingController();
++  final _passwordController = TextEditingController();
++  final _nameController = TextEditingController();
++  bool _isRegisterMode = false;
++  bool _obscurePassword = true;
++  bool _canRegister = true;
++  String? _errorMessage;
+ 
+   @override
+   void initState() {
+@@ -31,11 +40,67 @@ class _AuthComponentState extends State<AuthComponent> {
+     // Sign-in errors are shown from the provider on the global navigator, so they float above the
+     // buttons through the root clearance rather than a page OmiFeedbackClearance.
+     _releaseFeedbackClearance = OmiFeedback.claimBottomClearance(_clearSignInButtons);
++    if (Env.selfhostedAuth) {
++      WidgetsBinding.instance.addPostFrameCallback((_) => _loadSelfhostAuthMode());
++    }
++  }
++
++  Future<void> _loadSelfhostAuthMode() async {
++    try {
++      final mode = await context.read<AuthenticationProvider>().fetchSelfhostAuthMode();
++      if (!mounted) return;
++      setState(() {
++        _canRegister = mode.canRegister;
++        if (!mode.canRegister) {
++          _isRegisterMode = false;
++        } else if (!mode.hasUsers) {
++          _isRegisterMode = true;
++        }
++      });
++    } catch (_) {}
++  }
++
++  Future<void> _submitSelfhostAuth(AuthenticationProvider provider) async {
++    FocusManager.instance.primaryFocus?.unfocus();
++    final email = _emailController.text.trim();
++    final password = _passwordController.text;
++    if (email.isEmpty || !email.contains('@')) {
++      setState(() => _errorMessage = 'Enter a valid email address.');
++      return;
++    }
++    if (password.isEmpty) {
++      setState(() => _errorMessage = 'Enter your password.');
++      return;
++    }
++    if (_isRegisterMode && password.length < 8) {
++      setState(() => _errorMessage = 'Password must be at least 8 characters.');
++      return;
++    }
++    setState(() => _errorMessage = null);
++    OmiHaptics.selection();
++    final err = _isRegisterMode
++        ? await provider.onSelfhostRegister(
++            email: email,
++            password: password,
++            displayName: _nameController.text.trim(),
++            onSignIn: widget.onSignIn,
++          )
++        : await provider.onSelfhostSignIn(
++            email: email,
++            password: password,
++            onSignIn: widget.onSignIn,
++          );
++    if (mounted && err != null) {
++      setState(() => _errorMessage = err);
++    }
+   }
+ 
+   @override
+   void dispose() {
+     _releaseFeedbackClearance();
++    _emailController.dispose();
++    _passwordController.dispose();
++    _nameController.dispose();
+     super.dispose();
+   }
+ 
+@@ -81,6 +146,104 @@ class _AuthComponentState extends State<AuthComponent> {
+               // Where the sign-in buttons start; toasts float above it.
+               SizedBox(key: _buttonsTop, width: double.infinity),
+ 
++              if (provider.isSelfhostAuth) ...[
++                Text(
++                  'Server: ${(Env.apiBaseUrl ?? '').replaceFirst(RegExp(r'/+$'), '')}',
++                  style: TextStyle(
++                    color: OmiColors.textPrimary.withValues(alpha: 0.7),
++                    fontSize: 12,
++                    fontFamily: 'Manrope',
++                  ),
++                  textAlign: TextAlign.center,
++                ),
++                const SizedBox(height: 16),
++                if (_isRegisterMode) ...[
++                  TextField(
++                    controller: _nameController,
++                    textInputAction: TextInputAction.next,
++                    textCapitalization: TextCapitalization.words,
++                    style: TextStyle(color: OmiColors.textPrimary),
++                    decoration: InputDecoration(
++                      labelText: 'Name (optional)',
++                      filled: true,
++                      fillColor: OmiColors.surface1,
++                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
++                    ),
++                  ),
++                  const SizedBox(height: 12),
++                ],
++                TextField(
++                  controller: _emailController,
++                  keyboardType: TextInputType.emailAddress,
++                  autocorrect: false,
++                  textInputAction: TextInputAction.next,
++                  style: TextStyle(color: OmiColors.textPrimary),
++                  decoration: InputDecoration(
++                    labelText: 'Email',
++                    filled: true,
++                    fillColor: OmiColors.surface1,
++                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
++                  ),
++                ),
++                const SizedBox(height: 12),
++                TextField(
++                  controller: _passwordController,
++                  obscureText: _obscurePassword,
++                  textInputAction: TextInputAction.done,
++                  onSubmitted: (_) => provider.loading ? null : _submitSelfhostAuth(provider),
++                  style: TextStyle(color: OmiColors.textPrimary),
++                  decoration: InputDecoration(
++                    labelText: 'Password',
++                    filled: true,
++                    fillColor: OmiColors.surface1,
++                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
++                    suffixIcon: IconButton(
++                      icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
++                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
++                    ),
++                  ),
++                ),
++                if (_errorMessage != null) ...[
++                  const SizedBox(height: 10),
++                  Text(
++                    _errorMessage!,
++                    style: const TextStyle(color: Colors.redAccent, fontSize: 13),
++                    textAlign: TextAlign.center,
++                  ),
++                ],
++                const SizedBox(height: 16),
++                SizedBox(
++                  width: double.infinity,
++                  height: 52,
++                  child: ElevatedButton(
++                    onPressed: provider.loading ? null : () => _submitSelfhostAuth(provider),
++                    style: ElevatedButton.styleFrom(
++                      backgroundColor: OmiColors.accent,
++                      foregroundColor: OmiColors.onAccent,
++                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
++                    ),
++                    child: Text(
++                      _isRegisterMode ? 'Create Account' : 'Sign In',
++                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFamily: 'Manrope'),
++                    ),
++                  ),
++                ),
++                if (_canRegister) ...[
++                  const SizedBox(height: 8),
++                  TextButton(
++                    onPressed: provider.loading
++                        ? null
++                        : () => setState(() {
++                              _isRegisterMode = !_isRegisterMode;
++                              _errorMessage = null;
++                            }),
++                    child: Text(
++                      _isRegisterMode ? 'Already have an account? Sign In' : 'Need an account? Create one',
++                      style: TextStyle(color: OmiColors.textPrimary.withValues(alpha: 0.85)),
++                    ),
++                  ),
++                ],
++              ] else ...[
+               // Sign in buttons
+               if (!provider.isLocalDevProfile && (Platform.isIOS || Platform.isAndroid)) ...[
+                 SizedBox(
+@@ -172,6 +335,7 @@ class _AuthComponentState extends State<AuthComponent> {
+                   ),
+                 ),
+               ],
++              ],
+ 
+               const SizedBox(height: 24),
+ 
+diff --git a/app/lib/pages/onboarding/setup_page.dart b/app/lib/pages/onboarding/setup_page.dart
+index 0800bf0..5236321 100644
+--- a/app/lib/pages/onboarding/setup_page.dart
++++ b/app/lib/pages/onboarding/setup_page.dart
+@@ -1,7 +1,7 @@
+ import 'dart:async';
+ 
+ import 'package:flutter/material.dart';
+-import 'package:in_app_review/in_app_review.dart';
++import 'package:omi/services/app_review_service.dart';
+ 
+ import 'package:omi/backend/preferences.dart';
+ import 'package:omi/ui/ui.dart';
+@@ -139,7 +139,7 @@ class _OnboardingSetupPageState extends State<OnboardingSetupPage> with SingleTi
+       OmiHaptics.success();
+       try {
+         // The store decides whether its sheet appears (and never on the simulator).
+-        await (widget.requestReview ?? InAppReview.instance.requestReview)();
++        await (widget.requestReview ?? AppReviewService.storeReview)();
+       } catch (error) {
+         debugPrint('OnboardingSetupPage: review request failed: $error');
+       }
+diff --git a/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart b/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
+index 80b22aa..2e95f1c 100644
+--- a/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
++++ b/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
+@@ -3,7 +3,7 @@ import 'dart:async';
+ import 'package:flutter/foundation.dart';
+ import 'package:flutter/material.dart';
+ 
+-import 'package:in_app_review/in_app_review.dart';
++import 'package:omi/services/app_review_service.dart';
+ import 'package:permission_handler/permission_handler.dart';
+ 
+ import 'package:omi/backend/preferences.dart';
+@@ -237,7 +237,7 @@ class _ActivationFlowState extends State<ActivationFlow> {
+         _Hooray(key: const ValueKey('congrats'), onContinue: () => _go(ActivationStage.rating)),
+       ActivationStage.rating => _RatingAsk(
+           key: const ValueKey('rating'),
+-          requestReview: widget.requestReview ?? InAppReview.instance.requestReview,
++          requestReview: widget.requestReview ?? AppReviewService.storeReview,
+           onDone: _afterRating,
+         ),
+     };
+diff --git a/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart b/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
+index 007bc80..4cecaa2 100644
+--- a/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
++++ b/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
+@@ -18,6 +18,7 @@ import 'package:omi/pages/paywall/paywall_router.dart';
+ import 'package:omi/providers/device_provider.dart';
+ import 'package:omi/providers/onboarding_provider.dart';
+ import 'package:omi/providers/usage_provider.dart';
++import 'package:omi/services/auth_service.dart';
+ import 'package:omi/ui/ui.dart';
+ import 'package:omi/utils/analytics/intercom.dart';
+ import 'package:omi/utils/device.dart';
+@@ -153,9 +154,9 @@ class _YinkaOnboardingFlowState extends State<YinkaOnboardingFlow> {
+           goNext: () {
+             _goNext();
+             IntercomManager.instance.updateUser(
+-              FirebaseAuth.instance.currentUser!.email,
+-              FirebaseAuth.instance.currentUser!.displayName,
+-              FirebaseAuth.instance.currentUser!.uid,
++              AuthService.instance.currentUser?.email ?? SharedPreferencesUtil().email,
++              AuthService.instance.currentUser?.displayName ?? SharedPreferencesUtil().fullName,
++              AuthService.instance.currentUid ?? SharedPreferencesUtil().uid,
+             );
+             PlatformManager.instance.analytics.onboardingStepCompleted('Name');
+           },
+diff --git a/app/lib/pages/onboarding/wrapper.dart b/app/lib/pages/onboarding/wrapper.dart
+index d5b27ea..b4a0fd0 100644
+--- a/app/lib/pages/onboarding/wrapper.dart
++++ b/app/lib/pages/onboarding/wrapper.dart
+@@ -624,9 +624,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
+         goNext: () {
+           _goNext(); // Go to Primary Language page
+           IntercomManager.instance.updateUser(
+-            FirebaseAuth.instance.currentUser!.email,
+-            FirebaseAuth.instance.currentUser!.displayName,
+-            FirebaseAuth.instance.currentUser!.uid,
++            AuthService.instance.currentUser?.email ?? SharedPreferencesUtil().email,
++            AuthService.instance.currentUser?.displayName ?? SharedPreferencesUtil().fullName,
++            AuthService.instance.currentUid ?? SharedPreferencesUtil().uid,
+           );
+           PlatformManager.instance.analytics.onboardingStepCompleted('Name');
+         },
+diff --git a/app/lib/pages/settings/change_name_widget.dart b/app/lib/pages/settings/change_name_widget.dart
+index 363af04..67a854c 100644
+--- a/app/lib/pages/settings/change_name_widget.dart
++++ b/app/lib/pages/settings/change_name_widget.dart
+@@ -22,9 +22,9 @@ class _ChangeNameWidgetState extends State<ChangeNameWidget> {
+ 
+   @override
+   void initState() {
+-    user = AuthService.instance.getFirebaseUser();
++    final fallbackName = AuthService.instance.currentUser?.displayName ?? '';
+     nameController = TextEditingController(
+-      text: SharedPreferencesUtil().givenName.isNotEmpty ? SharedPreferencesUtil().givenName : user?.displayName ?? '',
++      text: SharedPreferencesUtil().givenName.isNotEmpty ? SharedPreferencesUtil().givenName : fallbackName,
+     );
+     nameController.addListener(_onNameChanged);
+     super.initState();
+diff --git a/app/lib/providers/auth_provider.dart b/app/lib/providers/auth_provider.dart
+index 89151f8..01c3048 100644
+--- a/app/lib/providers/auth_provider.dart
++++ b/app/lib/providers/auth_provider.dart
+@@ -20,6 +20,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+ import 'package:omi/services/auth_service.dart';
+ import 'package:omi/services/siri_integration.dart';
+ import 'package:omi/services/auth/auth_token_result.dart';
++import 'package:omi/services/auth/selfhost_auth_service.dart';
+ import 'package:omi/services/notifications.dart';
+ import 'package:omi/utils/auth/clear_user_state.dart';
+ import 'package:omi/utils/auth/sign_in_failure.dart';
+@@ -58,12 +59,15 @@ class AuthenticationProvider extends BaseProvider {
+   AuthSessionExpirationReason? _sessionExpirationReason;
+   int _sessionExpirationGeneration = 0;
+   StreamSubscription<User?>? _authStateSubscription;
++  StreamSubscription<AuthUserSnapshot?>? _selfhostAuthStateSubscription;
+   StreamSubscription<User?>? _idTokenSubscription;
+   StreamSubscription<User?>? _siriIdTokenSubscription;
+   StreamSubscription<AuthSessionExpiredEvent>? _sessionExpiredSubscription;
+   @override
+   bool get loading => _loading;
+   bool get requiresReauthentication => _requiresReauthentication;
++  bool get isSelfhostAuth => Env.selfhostedAuth;
++  String? get currentUid => isSelfhostAuth ? AuthService.instance.currentUid : _auth.currentUser?.uid;
+ 
+   /// Why the current session expired, while [requiresReauthentication] is true.
+   AuthSessionExpirationReason? get sessionExpirationReason => _sessionExpirationReason;
+@@ -79,7 +83,7 @@ class AuthenticationProvider extends BaseProvider {
+   Future<ApiResult<AccountDeletionStatus>>? _deletionStatus;
+ 
+   Future<ApiResult<AccountDeletionStatus>> checkAccountDeletion({bool refresh = false}) {
+-    final uid = _auth.currentUser?.uid;
++    final uid = currentUid;
+     if (refresh || uid != _deletionStatusUid || _deletionStatus == null) {
+       _deletionStatusUid = uid;
+       _deletionStatus = _readDeletionStatusForOwner(uid);
+@@ -98,7 +102,7 @@ class AuthenticationProvider extends BaseProvider {
+         onboardingCompleted: prefs.onboardingCompleted,
+       ),
+     );
+-    if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
++    if (currentUid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
+       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
+       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
+@@ -109,6 +113,40 @@ class AuthenticationProvider extends BaseProvider {
+ 
+   void _initializeAuthListeners() {
+     _startupUid = SharedPreferencesUtil().uid;
++    if (isSelfhostAuth) {
++      Future.microtask(() {
++        _selfhostAuthStateSubscription = AuthService.instance.authStateChanges
++            .distinct((p, n) => p?.uid == n?.uid)
++            .listen((AuthUserSnapshot? snapshot) async {
++          AuthService.instance.handleAuthUserChanged(snapshot?.uid);
++          if (snapshot == null) {
++            _deletionStatus = null;
++            _deletionStatusUid = null;
++            authToken = null;
++          } else {
++            authToken = SharedPreferencesUtil().authToken;
++            if (authToken != null && authToken!.isNotEmpty) {
++              _requiresReauthentication = false;
++            }
++          }
++          unawaited(AccountCutoverRuntime.instance.bindAuthenticatedOwner(snapshot?.uid));
++          notifyListeners();
++        });
++        _sessionExpiredSubscription = AuthService.instance.sessionExpiredEvents.listen((event) async {
++          _requiresReauthentication = true;
++          _sessionExpirationReason = event.reason;
++          _sessionExpirationGeneration++;
++          user = null;
++          authToken = null;
++          final rootContext = globalNavigatorKey.currentContext;
++          if (rootContext != null && rootContext.mounted) {
++            clearAllUserState(rootContext);
++          }
++          notifyListeners();
++        });
++      });
++      return;
++    }
+     // DEBUG: Log initial state
+     Logger.debug(
+       'DEBUG AuthProvider: Initial currentUser=${_auth.currentUser?.uid}, isAnonymous=${_auth.currentUser?.isAnonymous}',
+@@ -186,6 +224,9 @@ class AuthenticationProvider extends BaseProvider {
+   }
+ 
+   bool isSignedIn() {
++    if (isSelfhostAuth) {
++      return !_requiresReauthentication && AuthService.instance.isSignedIn();
++    }
+     return !_requiresReauthentication && _auth.currentUser != null && !_auth.currentUser!.isAnonymous;
+   }
+ 
+@@ -194,6 +235,7 @@ class AuthenticationProvider extends BaseProvider {
+   @override
+   void dispose() {
+     _authStateSubscription?.cancel();
++    _selfhostAuthStateSubscription?.cancel();
+     _idTokenSubscription?.cancel();
+     _siriIdTokenSubscription?.cancel();
+     _sessionExpiredSubscription?.cancel();
+@@ -207,7 +249,75 @@ class AuthenticationProvider extends BaseProvider {
+ 
+   /// True only for a local_dev build. Drives whether the dev sign-in affordance
+   /// is offered at all; the authoritative gate is server-side.
+-  bool get isLocalDevProfile => Env.profile == AppEnvironmentProfile.localDev;
++  bool get isLocalDevProfile => !isSelfhostAuth && Env.profile == AppEnvironmentProfile.localDev;
++
++  Future<SelfhostAuthMode> fetchSelfhostAuthMode() => AuthService.instance.fetchSelfhostAuthMode();
++
++  Future<String?> onSelfhostSignIn({
++    required String email,
++    required String password,
++    required Function() onSignIn,
++  }) async {
++    if (loading) return null;
++    setLoadingState(true);
++    try {
++      final session = await AuthService.instance.signInWithSelfhostEmailPassword(
++        email: email,
++        password: password,
++      );
++      await _completeSelfhostSignIn(session, onSignIn);
++      return null;
++    } catch (e) {
++      Logger.debug('Selfhost sign in error: $e');
++      return e.toString();
++    } finally {
++      setLoadingState(false);
++    }
++  }
++
++  Future<String?> onSelfhostRegister({
++    required String email,
++    required String password,
++    String? displayName,
++    required Function() onSignIn,
++  }) async {
++    if (loading) return null;
++    setLoadingState(true);
++    try {
++      final session = await AuthService.instance.registerWithSelfhostEmailPassword(
++        email: email,
++        password: password,
++        displayName: displayName,
++      );
++      await _completeSelfhostSignIn(session, onSignIn);
++      return null;
++    } catch (e) {
++      Logger.debug('Selfhost register error: $e');
++      return e.toString();
++    } finally {
++      setLoadingState(false);
++    }
++  }
++
++  Future<void> _completeSelfhostSignIn(SelfhostAuthSession session, Function() onSignIn) async {
++    SharedPreferencesUtil().uid = session.uid;
++    authToken = session.accessToken;
++    _requiresReauthentication = false;
++    await AuthService.instance.restoreOnboardingState();
++    final deletion = await checkAccountDeletion(refresh: true);
++    if (currentUid != session.uid) return;
++    if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
++      NotificationService.instance.saveNotificationToken();
++      try {
++        final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
++        unawaited(syncUserTimeZoneServer(timeZone: timeZone));
++      } catch (e) {
++        Logger.debug('Failed to sync device timezone: $e');
++      }
++    }
++    notifyListeners();
++    onSignIn();
++  }
+ 
+   Future<void> onLocalDevSignIn(Function() onSignIn) async {
+     if (loading) return;
+diff --git a/app/lib/services/app_review_service.dart b/app/lib/services/app_review_service.dart
+index 8a01465..e340f58 100644
+--- a/app/lib/services/app_review_service.dart
++++ b/app/lib/services/app_review_service.dart
+@@ -3,6 +3,7 @@ import 'dart:convert';
+ import 'dart:io';
+ 
+ import 'package:in_app_review/in_app_review.dart';
++import 'package:omi/env/physical_qualification.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
+ import 'package:omi/services/app_review_policy.dart';
+@@ -34,8 +35,8 @@ class AppReviewService {
+         _clock = DateTime.now,
+         _platform = _currentPlatform,
+         _appVersion = _productionAppVersion,
+-        _isAvailable = InAppReview.instance.isAvailable,
+-        _requestNativeReview = InAppReview.instance.requestReview,
++        _isAvailable = _storeReviewAvailable,
++        _requestNativeReview = storeReview,
+         _writeState = null,
+         _cooldown = AppReviewTuning.cooldown,
+         _telemetry = _productionTelemetry;
+@@ -61,6 +62,14 @@ class AppReviewService {
+         _cooldown = cooldown ?? (() async => AppReviewPolicy.requestCooldown),
+         _telemetry = telemetry ?? _productionTelemetry;
+ 
++  static Future<void> storeReview() async {
++    if (PhysicalQualification.externalSdksOff) return;
++    await InAppReview.instance.requestReview();
++  }
++
++  static Future<bool> _storeReviewAvailable() async =>
++      !PhysicalQualification.externalSdksOff && await InAppReview.instance.isAvailable();
++
+   static const String _stateKey = 'app_review_policy_v1';
+ 
+   final SharedPreferences? _providedStorage;
+diff --git a/app/lib/services/auth/selfhost_auth_service.dart b/app/lib/services/auth/selfhost_auth_service.dart
+new file mode 100644
+index 0000000..51b4aae
+--- /dev/null
++++ b/app/lib/services/auth/selfhost_auth_service.dart
+@@ -0,0 +1,330 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:http/http.dart' as http;
++
++import 'package:omi/backend/preferences.dart';
++import 'package:omi/env/env.dart';
++import 'package:omi/services/auth/auth_token_result.dart';
++import 'package:omi/utils/logger.dart';
++
++class SelfhostAuthException implements Exception {
++  const SelfhostAuthException(this.statusCode, this.message);
++
++  final int statusCode;
++  final String message;
++
++  @override
++  String toString() => message;
++}
++
++class SelfhostAuthTerminalException implements Exception {
++  const SelfhostAuthTerminalException(this.code, [this.message = '']);
++
++  final String code;
++  final String message;
++
++  @override
++  String toString() => message.isNotEmpty ? message : code;
++}
++
++final class SelfhostAuthMode {
++  const SelfhostAuthMode({
++    required this.mode,
++    required this.allowSignup,
++    required this.singleUser,
++    required this.hasUsers,
++    required this.canRegister,
++  });
++
++  final String mode;
++  final bool allowSignup;
++  final bool singleUser;
++  final bool hasUsers;
++  final bool canRegister;
++
++  factory SelfhostAuthMode.fromJson(Map<String, dynamic> json) => SelfhostAuthMode(
++        mode: json['mode'] as String? ?? 'native',
++        allowSignup: json['allow_signup'] as bool? ?? true,
++        singleUser: json['single_user'] as bool? ?? false,
++        hasUsers: json['has_users'] as bool? ?? false,
++        canRegister: json['can_register'] as bool? ?? true,
++      );
++}
++
++final class SelfhostAuthSession {
++  const SelfhostAuthSession({
++    required this.uid,
++    required this.accessToken,
++    required this.refreshToken,
++    required this.expirationTime,
++    this.email,
++    this.displayName,
++  });
++
++  final String uid;
++  final String accessToken;
++  final String refreshToken;
++  final DateTime expirationTime;
++  final String? email;
++  final String? displayName;
++
++  factory SelfhostAuthSession.fromJson(Map<String, dynamic> json) {
++    final accessToken = (json['access_token'] as String?) ?? (json['id_token'] as String?) ?? '';
++    final refreshToken = json['refresh_token'] as String? ?? '';
++    final uid = json['uid'] as String? ?? '';
++    if (uid.isEmpty || accessToken.isEmpty || refreshToken.isEmpty) {
++      throw const FormatException('Incomplete auth token response from server');
++    }
++    DateTime? parsedExpiry;
++    final expiresAtRaw = json['expires_at'] as String?;
++    if (expiresAtRaw != null && expiresAtRaw.isNotEmpty) {
++      parsedExpiry = DateTime.tryParse(expiresAtRaw);
++    }
++    final expiresIn = (json['expires_in'] as num?)?.toInt() ?? 3600;
++    final expirationTime = parsedExpiry ?? DateTime.now().add(Duration(seconds: expiresIn));
++    return SelfhostAuthSession(
++      uid: uid,
++      accessToken: accessToken,
++      refreshToken: refreshToken,
++      expirationTime: expirationTime,
++      email: json['email'] as String?,
++      displayName: json['display_name'] as String?,
++    );
++  }
++}
++
++class SelfhostAuthClient {
++  SelfhostAuthClient({http.Client? httpClient, String? Function()? baseUrlProvider})
++      : _client = httpClient ?? http.Client(),
++        _baseUrlProvider = baseUrlProvider ?? (() => Env.authApiBaseUrl);
++
++  static const Duration _requestTimeout = Duration(seconds: 12);
++
++  final http.Client _client;
++  final String? Function() _baseUrlProvider;
++
++  Uri _endpoint(String path) {
++    final raw = (_baseUrlProvider() ?? '').trim();
++    if (raw.isEmpty) {
++      throw const SelfhostAuthException(0, 'Server URL is not configured.');
++    }
++    final normalized = raw.endsWith('/') ? raw : '$raw/';
++    return Uri.parse('${normalized}$path');
++  }
++
++  static String _extractErrorMessage(String body, int statusCode) {
++    try {
++      final decoded = jsonDecode(body);
++      if (decoded is Map<String, dynamic>) {
++        final detail = decoded['detail'];
++        if (detail is String && detail.isNotEmpty) return detail;
++        if (detail is Map && detail['message'] is String) {
++          return detail['message'] as String;
++        }
++      }
++    } catch (_) {}
++    return 'Authentication request failed (HTTP $statusCode).';
++  }
++
++  Future<SelfhostAuthMode> fetchMode() async {
++    final response = await _client.get(_endpoint('v1/auth/mode')).timeout(_requestTimeout);
++    if (response.statusCode != 200) {
++      throw SelfhostAuthException(response.statusCode, _extractErrorMessage(response.body, response.statusCode));
++    }
++    return SelfhostAuthMode.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
++  }
++
++  Future<SelfhostAuthSession> login({required String email, required String password}) async {
++    final response = await _client
++        .post(
++          _endpoint('v1/auth/login'),
++          headers: const {'Content-Type': 'application/json'},
++          body: jsonEncode({'email': email.trim(), 'password': password}),
++        )
++        .timeout(_requestTimeout);
++    if (response.statusCode != 200) {
++      throw SelfhostAuthException(response.statusCode, _extractErrorMessage(response.body, response.statusCode));
++    }
++    return SelfhostAuthSession.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
++  }
++
++  Future<SelfhostAuthSession> register({
++    required String email,
++    required String password,
++    String? displayName,
++  }) async {
++    final payload = <String, dynamic>{
++      'email': email.trim(),
++      'password': password,
++      if (displayName != null && displayName.trim().isNotEmpty) 'display_name': displayName.trim(),
++    };
++    final response = await _client
++        .post(
++          _endpoint('v1/auth/register'),
++          headers: const {'Content-Type': 'application/json'},
++          body: jsonEncode(payload),
++        )
++        .timeout(_requestTimeout);
++    if (response.statusCode != 200 && response.statusCode != 201) {
++      throw SelfhostAuthException(response.statusCode, _extractErrorMessage(response.body, response.statusCode));
++    }
++    return SelfhostAuthSession.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
++  }
++
++  Future<SelfhostAuthSession> refresh(String refreshToken) async {
++    final response = await _client
++        .post(
++          _endpoint('v1/auth/refresh'),
++          headers: const {'Content-Type': 'application/json'},
++          body: jsonEncode({'refresh_token': refreshToken}),
++        )
++        .timeout(const Duration(seconds: 8));
++    if (response.statusCode == HttpStatus.unauthorized || response.statusCode == HttpStatus.forbidden) {
++      throw SelfhostAuthTerminalException(
++        'user-token-expired',
++        _extractErrorMessage(response.body, response.statusCode),
++      );
++    }
++    if (response.statusCode != 200) {
++      throw SelfhostAuthException(response.statusCode, _extractErrorMessage(response.body, response.statusCode));
++    }
++    return SelfhostAuthSession.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
++  }
++
++  Future<void> logout({String? accessToken, String? refreshToken}) async {
++    final headers = <String, String>{'Content-Type': 'application/json'};
++    if (accessToken != null && accessToken.isNotEmpty) {
++      headers['Authorization'] = 'Bearer $accessToken';
++    }
++    final payload = <String, dynamic>{
++      if (refreshToken != null && refreshToken.isNotEmpty) 'refresh_token': refreshToken,
++    };
++    await _client
++        .post(_endpoint('v1/auth/logout'), headers: headers, body: jsonEncode(payload))
++        .timeout(const Duration(seconds: 5));
++  }
++}
++
++final class SelfhostAuthTokenGateway implements AuthTokenGateway {
++  SelfhostAuthTokenGateway._();
++
++  static final SelfhostAuthTokenGateway instance = SelfhostAuthTokenGateway._();
++
++  SelfhostAuthClient _client = SelfhostAuthClient();
++  final StreamController<AuthUserSnapshot?> _authStateController = StreamController<AuthUserSnapshot?>.broadcast();
++
++  AuthUserSnapshot? _currentUser;
++  String _refreshToken = '';
++
++  @override
++  AuthUserSnapshot? get currentUser => _currentUser;
++
++  Stream<AuthUserSnapshot?> get authStateChanges => _authStateController.stream;
++
++  void configureClientForTesting(SelfhostAuthClient client) {
++    _client = client;
++  }
++
++  Future<void> restorePersistedSession() async {
++    final prefs = SharedPreferencesUtil();
++    final uid = prefs.uid;
++    final accessToken = prefs.authToken;
++    _refreshToken = await SharedPreferencesUtil.getSelfhostRefreshToken();
++    if (uid.isNotEmpty && (accessToken.isNotEmpty || _refreshToken.isNotEmpty)) {
++      final fullName = prefs.fullName;
++      _currentUser = AuthUserSnapshot(
++        uid: uid,
++        email: prefs.email.isEmpty ? null : prefs.email,
++        displayName: fullName.isEmpty ? null : fullName,
++      );
++    } else {
++      _currentUser = null;
++    }
++    _authStateController.add(_currentUser);
++  }
++
++  Future<void> establishSession(SelfhostAuthSession session) async {
++    final prefs = SharedPreferencesUtil();
++    _refreshToken = session.refreshToken;
++    await SharedPreferencesUtil.setSelfhostRefreshToken(session.refreshToken);
++    prefs.uid = session.uid;
++    prefs.authToken = session.accessToken;
++    prefs.tokenExpirationTime = session.expirationTime.millisecondsSinceEpoch;
++    if (session.email != null && session.email!.isNotEmpty) {
++      prefs.email = session.email!;
++    }
++    if (session.displayName != null && session.displayName!.trim().isNotEmpty) {
++      _applyDisplayNameToPrefs(session.displayName!.trim());
++    }
++    _currentUser = AuthUserSnapshot(
++      uid: session.uid,
++      email: session.email ?? (prefs.email.isEmpty ? null : prefs.email),
++      displayName: session.displayName ?? (prefs.fullName.isEmpty ? null : prefs.fullName),
++    );
++    _authStateController.add(_currentUser);
++  }
++
++  void updateDisplayName(String fullName) {
++    final trimmed = fullName.trim();
++    if (trimmed.isEmpty) return;
++    _applyDisplayNameToPrefs(trimmed);
++    final current = _currentUser;
++    if (current != null) {
++      _currentUser = AuthUserSnapshot(
++        uid: current.uid,
++        email: current.email,
++        displayName: trimmed,
++        isAnonymous: current.isAnonymous,
++      );
++      _authStateController.add(_currentUser);
++    }
++  }
++
++  static void _applyDisplayNameToPrefs(String fullName) {
++    final parts = fullName.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
++    if (parts.isEmpty) return;
++    SharedPreferencesUtil().givenName = parts.first;
++    SharedPreferencesUtil().familyName = parts.length > 1 ? parts.sublist(1).join(' ') : '';
++  }
++
++  @override
++  Future<RefreshedAuthToken?> forceRefresh() async {
++    if (_refreshToken.isEmpty) {
++      _refreshToken = await SharedPreferencesUtil.getSelfhostRefreshToken();
++    }
++    if (_refreshToken.isEmpty) {
++      return null;
++    }
++    try {
++      final session = await _client.refresh(_refreshToken);
++      await establishSession(session);
++      return RefreshedAuthToken(token: session.accessToken, expirationTime: session.expirationTime);
++    } on SelfhostAuthTerminalException {
++      _currentUser = null;
++      _refreshToken = '';
++      await SharedPreferencesUtil.setSelfhostRefreshToken('');
++      _authStateController.add(null);
++      rethrow;
++    }
++  }
++
++  @override
++  Future<void> signOut() async {
++    final token = SharedPreferencesUtil().authToken;
++    final refreshToken = _refreshToken.isNotEmpty ? _refreshToken : await SharedPreferencesUtil.getSelfhostRefreshToken();
++    if (token.isNotEmpty || refreshToken.isNotEmpty) {
++      try {
++        await _client.logout(accessToken: token, refreshToken: refreshToken);
++      } catch (e) {
++        Logger.debug('Selfhost logout request ignored: $e');
++      }
++    }
++    _currentUser = null;
++    _refreshToken = '';
++    await SharedPreferencesUtil.setSelfhostRefreshToken('');
++    SharedPreferencesUtil().clearUserDisplayCache();
++    _authStateController.add(null);
++  }
++}
+diff --git a/app/lib/services/auth_service.dart b/app/lib/services/auth_service.dart
+index 545b152..fc50617 100644
+--- a/app/lib/services/auth_service.dart
++++ b/app/lib/services/auth_service.dart
+@@ -20,6 +20,7 @@ import 'package:omi/env/env.dart';
+ import 'package:omi/env/environment_profile.dart';
+ import 'package:omi/flavors.dart';
+ import 'package:omi/services/auth/auth_token_result.dart';
++import 'package:omi/services/auth/selfhost_auth_service.dart';
+ import 'package:omi/services/siri_integration.dart';
+ import 'package:omi/utils/auth/sign_in_failure.dart';
+ import 'package:omi/utils/logger.dart';
+@@ -93,7 +94,8 @@ class AuthService {
+   static AuthService get instance => _instance;
+ 
+   AuthService._internal()
+-      : _tokenGateway = _FirebaseAuthTokenGateway(),
++      : _tokenGateway = Env.selfhostedAuth ? SelfhostAuthTokenGateway.instance : _FirebaseAuthTokenGateway(),
++        _selfhostClient = SelfhostAuthClient(),
+         _refreshAttemptTimeout = _defaultRefreshAttemptTimeout,
+         _refreshDelay = _defaultRefreshDelay,
+         _recordTelemetry = _recordProductionTelemetry,
+@@ -122,7 +124,8 @@ class AuthService {
+         _prepareSiriSignOut = prepareSiriSignOut ?? (() async {}),
+         _siriPreparationTimeout = siriPreparationTimeout,
+         _firebaseAuthOverride = firebaseAuth,
+-        _authorizeProviderLinkOverride = authorizeProviderLink;
++        _authorizeProviderLinkOverride = authorizeProviderLink,
++        _selfhostClient = SelfhostAuthClient();
+ 
+   /// Replaces the production Firebase token gateway on the **singleton** for
+   /// the local hermetic journey lane (SCA-488).
+@@ -166,6 +169,7 @@ class AuthService {
+   // Non-final solely for the debug-gated local-harness seam above; every
+   // production construction still assigns exactly once in the constructor.
+   AuthTokenGateway _tokenGateway;
++  final SelfhostAuthClient _selfhostClient;
+   final Duration _refreshAttemptTimeout;
+   final AuthRefreshDelay _refreshDelay;
+   final AuthTelemetryRecorder _recordTelemetry;
+@@ -237,6 +241,68 @@ class AuthService {
+     return user != null && !user.isAnonymous;
+   }
+ 
++  bool get isSelfhostAuth => Env.selfhostedAuth;
++
++  AuthUserSnapshot? get currentUser => _tokenGateway.currentUser;
++
++  String? get currentUid => _tokenGateway.currentUser?.uid;
++
++  Stream<AuthUserSnapshot?> get authStateChanges {
++    final gateway = _tokenGateway;
++    if (gateway is SelfhostAuthTokenGateway) {
++      return gateway.authStateChanges;
++    }
++    return _firebaseAuth.authStateChanges().map((user) {
++      if (user == null) return null;
++      return AuthUserSnapshot(
++        uid: user.uid,
++        email: user.email,
++        displayName: user.displayName,
++        isAnonymous: user.isAnonymous,
++      );
++    });
++  }
++
++  Future<void> restoreSelfhostSession() async {
++    if (!Env.selfhostedAuth) return;
++    await SelfhostAuthTokenGateway.instance.restorePersistedSession();
++    final uid = SelfhostAuthTokenGateway.instance.currentUser?.uid;
++    if (uid != null && uid.isNotEmpty) {
++      markAuthenticatedUser(uid);
++    }
++  }
++
++  Future<SelfhostAuthMode> fetchSelfhostAuthMode() => _selfhostClient.fetchMode();
++
++  Future<SelfhostAuthSession> signInWithSelfhostEmailPassword({
++    required String email,
++    required String password,
++  }) async {
++    return runAccountMutation(() async {
++      final session = await _selfhostClient.login(email: email, password: password);
++      await SelfhostAuthTokenGateway.instance.establishSession(session);
++      markAuthenticatedUser(session.uid);
++      return session;
++    });
++  }
++
++  Future<SelfhostAuthSession> registerWithSelfhostEmailPassword({
++    required String email,
++    required String password,
++    String? displayName,
++  }) async {
++    return runAccountMutation(() async {
++      final session = await _selfhostClient.register(
++        email: email,
++        password: password,
++        displayName: displayName,
++      );
++      await SelfhostAuthTokenGateway.instance.establishSession(session);
++      markAuthenticatedUser(session.uid);
++      return session;
++    });
++  }
++
+   static const _pkceCodeVerifierLength = 64;
+   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+ 
+@@ -442,7 +508,7 @@ class AuthService {
+   /// must stay a failed refresh there, because silently re-authenticating would
+   /// hide exactly the signal an expired or revoked session is meant to give.
+   void _scheduleLocalDevRecovery() {
+-    if (Env.profile != AppEnvironmentProfile.localDev) return;
++    if (Env.selfhostedAuth || Env.profile != AppEnvironmentProfile.localDev) return;
+     if (_localDevRecoveryInFlight) return;
+     _localDevRecoveryInFlight = true;
+ 
+@@ -566,6 +632,11 @@ class AuthService {
+       // Distinct class so a stalled refresh is distinguishable in telemetry from
+       // one that actually failed — they have very different causes.
+       return const AuthTokenTransientFailure(failureClass: 'refresh_timeout');
++    } on SelfhostAuthTerminalException catch (e) {
++      if (generation != _sessionGeneration) return const AuthTokenMissingUser();
++      Logger.debug('refreshIdToken: SelfhostAuthTerminalException: ${e.code}');
++      _clearCachedAuth();
++      return AuthTokenTerminalFailure(code: e.code);
+     } on FirebaseAuthException catch (e) {
+       if (generation != _sessionGeneration) return const AuthTokenMissingUser();
+       Logger.debug('refreshIdToken: FirebaseAuthException: ${e.code}');
+@@ -981,12 +1052,16 @@ class AuthService {
+ 
+   Future<void> updateGivenName(String fullName) async {
+     try {
+-      var user = _firebaseAuth.currentUser;
+-
+       SharedPreferencesUtil().givenName = fullName.split(' ')[0];
+       if (fullName.split(' ').length > 1) {
+         SharedPreferencesUtil().familyName = fullName.split(' ').sublist(1).join(' ');
+       }
++      if (Env.selfhostedAuth) {
++        SelfhostAuthTokenGateway.instance.updateDisplayName(fullName);
++        return;
++      }
++
++      var user = _firebaseAuth.currentUser;
+ 
+       if (user == null) {
+         Logger.debug('Firebase user is null, skipping Firebase profile update');
+diff --git a/app/lib/services/notifications/notification_service_fcm.dart b/app/lib/services/notifications/notification_service_fcm.dart
+index 6e67da9..93e0596 100644
+--- a/app/lib/services/notifications/notification_service_fcm.dart
++++ b/app/lib/services/notifications/notification_service_fcm.dart
+@@ -79,7 +79,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
+       ledColor: Colors.white,
+     );
+     await _initializeAwesomeNotifications();
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     if (!_registrationListenersInstalled) {
+       _registrationListenersInstalled = true;
+       WidgetsBinding.instance.addObserver(this);
+@@ -172,7 +172,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
+ 
+   @override
+   Future<void> register() async {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     // Existing sign-in/restored-shell/permission entry points admit the owner.
+     // Settle a newly observed auth generation before enabling token callbacks.
+     final owner = AuthService.instance.captureSessionSnapshot();
+diff --git a/app/lib/services/on_device/on_device_background.dart b/app/lib/services/on_device/on_device_background.dart
+index e847bbf..5e5e9dd 100644
+--- a/app/lib/services/on_device/on_device_background.dart
++++ b/app/lib/services/on_device/on_device_background.dart
+@@ -1,9 +1,10 @@
+ import 'dart:async';
+-import 'package:firebase_auth/firebase_auth.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter/widgets.dart';
+ import 'package:omi/backend/preferences.dart';
+ import 'package:omi/backend/schema/conversation.dart';
++import 'package:omi/services/auth/auth_token_result.dart';
++import 'package:omi/services/auth_service.dart';
+ import 'package:omi/services/on_device/on_device_runner.dart';
+ import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+ import 'package:omi/services/wals/local_wal_sync.dart';
+@@ -24,15 +25,16 @@ Future<void> runOnDeviceBackground({required Future<void> Function() initialize}
+   const channel = MethodChannel('com.omi/on_device');
+   OnDeviceRunner? runner;
+   OnDeviceTranscriptionController? controller;
+-  StreamSubscription<User?>? auth;
++  StreamSubscription<AuthUserSnapshot?>? auth;
+   var succeeded = false;
+   try {
+     if (await channel.invokeMethod<bool>('shouldStopBackground') == true) return;
+     await initialize();
+     await SharedPreferencesUtil.init();
++    await AuthService.instance.restoreSelfhostSession();
+     final prefs = SharedPreferencesUtil();
+     final uid = prefs.uid;
+-    if (!prefs.getBool('onDeviceOverflowConfigured') || uid.isEmpty || FirebaseAuth.instance.currentUser?.uid != uid) {
++    if (!prefs.getBool('onDeviceOverflowConfigured') || uid.isEmpty || AuthService.instance.currentUid != uid) {
+       return;
+     }
+     final sync = LocalWalSyncImpl(_WorkerListener());
+@@ -46,7 +48,7 @@ Future<void> runOnDeviceBackground({required Future<void> Function() initialize}
+     channel.setMethodCallHandler((call) async {
+       if (call.method == 'backgroundExpired') await runner?.cancel();
+     });
+-    auth = FirebaseAuth.instance.authStateChanges().listen((user) {
++    auth = AuthService.instance.authStateChanges.listen((user) {
+       if (user?.uid != uid) {
+         sync.clearUserData();
+         unawaited(runner?.cancel());
+diff --git a/app/lib/services/onboarding_sync_runtime.dart b/app/lib/services/onboarding_sync_runtime.dart
+index b6fdfa5..ccfdab2 100644
+--- a/app/lib/services/onboarding_sync_runtime.dart
++++ b/app/lib/services/onboarding_sync_runtime.dart
+@@ -1,6 +1,5 @@
+ import 'dart:async';
+ 
+-import 'package:firebase_auth/firebase_auth.dart';
+ import 'package:omi/backend/http/api/users.dart';
+ import 'package:omi/backend/preferences.dart';
+ import 'package:omi/services/auth_service.dart';
+@@ -31,7 +30,7 @@ abstract final class OnboardingSyncRuntime {
+     service.setActive(true);
+     // Invalidate immediately, including a same-account sign-out/sign-in (ABA).
+     _generation = AuthService.instance.sessionGenerationEvents.listen((_) => service.bindSession(null));
+-    _auth = FirebaseAuth.instance.authStateChanges().listen((_) => wake());
++    _auth = AuthService.instance.authStateChanges.listen((_) => wake());
+     _connection = ConnectivityService().onConnectionChange.listen((connected) {
+       if (connected) wake();
+     });
+diff --git a/app/lib/services/siri_integration.dart b/app/lib/services/siri_integration.dart
+index 9f002b9..a9d989c 100644
+--- a/app/lib/services/siri_integration.dart
++++ b/app/lib/services/siri_integration.dart
+@@ -23,6 +23,7 @@ import 'package:omi/backend/http/api/conversations.dart';
+ import 'package:omi/backend/http/api_result.dart';
+ import 'package:omi/env/env.dart';
+ import 'package:omi/gen/siri_pigeon.g.dart';
++import 'package:omi/services/auth_service.dart';
+ import 'package:omi/utils/logger.dart';
+ import 'package:omi/utils/analytics/analytics_manager.dart';
+ import 'package:omi/utils/analytics/registry/events.g.dart' as siri_events;
+@@ -1048,7 +1049,7 @@ class SiriIntegration extends SiriEventsApi {
+       _testRouteOpener?.call(route, uid, generation) ??
+       HomeNavigation.openRoute(
+         route,
+-        canOpen: () => _uid == uid && _nativeGeneration == generation && FirebaseAuth.instance.currentUser?.uid == uid,
++        canOpen: () => _uid == uid && _nativeGeneration == generation && AuthService.instance.currentUid == uid,
+       );
+ 
+   @override
+diff --git a/app/lib/services/telemetry/client_telemetry_transport.dart b/app/lib/services/telemetry/client_telemetry_transport.dart
+index 5016ec2..9bf1ca6 100644
+--- a/app/lib/services/telemetry/client_telemetry_transport.dart
++++ b/app/lib/services/telemetry/client_telemetry_transport.dart
+@@ -1,7 +1,6 @@
+ import 'dart:async';
+ import 'dart:io';
+ 
+-import 'package:firebase_auth/firebase_auth.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:omi/env/env.dart';
+ import 'package:path_provider/path_provider.dart';
+@@ -15,7 +14,7 @@ import 'package:omi/utils/platform/platform_service.dart';
+ /// migration flag is off; sending still no-ops until observations are enqueued.
+ void installClientTelemetryTransport() {
+   final telemetry = ClientTelemetry.instance;
+-  telemetry.ownerId = () => FirebaseAuth.instance.currentUser?.uid;
++  telemetry.ownerId = () => AuthService.instance.currentUid;
+   telemetry.platform = () {
+     if (PlatformService.isIOS) return 'ios';
+     if (PlatformService.isAndroid) return 'android';
+@@ -30,9 +29,9 @@ void installClientTelemetryTransport() {
+   };
+   telemetry.outbox.attachStore(FileTelemetryStore(getApplicationSupportDirectory));
+   telemetry.outbox.tokenFor = (ownerId, {required bool forceRefresh}) async {
+-    final user = FirebaseAuth.instance.currentUser;
++    final user = AuthService.instance.currentUser;
+     if (user == null || user.uid != ownerId) return null;
+-    if (forceRefresh) return user.getIdToken(true);
++    if (forceRefresh) return (await AuthService.instance.refreshIdToken()).tokenOrNull;
+     return AuthService.instance.getIdToken();
+   };
+   telemetry.outbox.post = _postBatch;
+diff --git a/app/lib/utils/analytics/analytics_manager.dart b/app/lib/utils/analytics/analytics_manager.dart
+index 1e97ce8..a07b01c 100644
+--- a/app/lib/utils/analytics/analytics_manager.dart
++++ b/app/lib/utils/analytics/analytics_manager.dart
+@@ -174,7 +174,7 @@ class AnalyticsManager {
+   }
+ 
+   static Future<void> _settleIdentity() async {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     final adapter = _adapter;
+     if (adapter == null || !adapter.isInitialized || !_trackingEnabled) return;
+     if (adapter is AnalyticsIdentityAdapter && !_identityKnown) return;
+@@ -245,7 +245,7 @@ class AnalyticsManager {
+   }
+ 
+   static Future<void> init({Duration timeout = _initTimeout}) async {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     _initStarted = true;
+     if (_adapter == null && Env.posthogApiKey != null) {
+       _adapter = PostHogAnalyticsAdapter(
+diff --git a/app/lib/utils/debugging/crashlytics_manager.dart b/app/lib/utils/debugging/crashlytics_manager.dart
+index 2c8bb47..0ca54d5 100644
+--- a/app/lib/utils/debugging/crashlytics_manager.dart
++++ b/app/lib/utils/debugging/crashlytics_manager.dart
+@@ -22,6 +22,10 @@ class CrashlyticsManager {
+ 
+   static Future<void> init() async {
+     if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) {
++      await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(false);
++      return;
++    }
+     // Disable Crashlytics collection in debug mode
+     if (kDebugMode) {
+       await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(false);
+@@ -56,34 +60,34 @@ class CrashlyticsManager {
+   }
+ 
+   void logInfo(String message) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.log(message);
+   }
+ 
+   void logError(String message) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.log('ERROR: $message');
+   }
+ 
+   void logWarn(String message) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.log('WARN: $message');
+   }
+ 
+   void logDebug(String message) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.log('DEBUG: $message');
+   }
+ 
+   void logVerbose(String message) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.log('VERBOSE: $message');
+   }
+ 
+   /// No Firebase app means there is no Crashlytics to talk to (host test
+   /// lane). Same guard main.dart's zone handler uses; without it the report
+   /// throws [core/no-app] and masks the original error.
+-  static bool get _deliverable => !PhysicalQualification.enabled && Firebase.apps.isNotEmpty;
++  static bool get _deliverable => !PhysicalQualification.externalSdksOff && Firebase.apps.isNotEmpty;
+ 
+   void setUserAttribute(String key, String value) {
+     if (!_deliverable) return;
+@@ -96,7 +100,7 @@ class CrashlyticsManager {
+ 
+   void setEnabled(bool isEnabled) {
+     if (!_deliverable) return;
+-    FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(isEnabled && !PhysicalQualification.enabled);
++    FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(isEnabled && !PhysicalQualification.externalSdksOff);
+   }
+ 
+   Future<void> reportCrash(
+diff --git a/app/lib/widgets/upgrade_alert.dart b/app/lib/widgets/upgrade_alert.dart
+index 70c6d1d..4946bb1 100644
+--- a/app/lib/widgets/upgrade_alert.dart
++++ b/app/lib/widgets/upgrade_alert.dart
+@@ -1,5 +1,6 @@
+ // Copyright (c) 2023 Larry Aasen. All rights reserved.
+ 
++import 'package:omi/env/physical_qualification.dart';
+ import 'package:omi/utils/platform/platform_manager.dart';
+ import 'package:flutter/material.dart';
+ 
+@@ -11,6 +12,12 @@ import 'package:omi/utils/l10n_extensions.dart';
+ 
+ class MyUpgrader extends Upgrader {
+   MyUpgrader({super.debugLogging, super.debugDisplayOnce});
++
++  @override
++  Future<UpgraderVersionInfo?> updateVersionInfo() async {
++    if (PhysicalQualification.externalSdksOff) return null;
++    return super.updateVersionInfo();
++  }
+ }
+ 
+ class MyUpgradeAlert extends UpgradeAlert {

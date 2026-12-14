@@ -1,0 +1,306 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: omi-build-android --api-url <url> [options]
+
+Options:
+  --api-url <url>        Required backend base URL (e.g. https://omi.example.com)
+  --mode <mode>          release | profile | debug (default: release)
+  --flavor <flavor>      dev | prod (default: dev)
+  --arch <arch>          arm64 | arm32 | x86_64 | all (default: arm64)
+  --out <path>           Output APK path (default: /out/omi-selfhost.apk)
+  --gradle-xmx <size>    JVM heap limit for Gradle (auto: 2304m if <8GiB RAM, else 4096m)
+  --skip-verify          Skip aapt2 verification
+EOF
+}
+
+API_URL=""
+MODE="release"
+FLAVOR="dev"
+ARCH="arm64"
+OUT_PATH="/out/omi-selfhost.apk"
+GRADLE_XMX="${GRADLE_XMX:-}"
+VERIFY="true"
+
+while (($#)); do
+  case "$1" in
+    --api-url)
+      API_URL="${2:-}"
+      shift 2
+      ;;
+    --mode)
+      MODE="${2:-}"
+      shift 2
+      ;;
+    --flavor)
+      FLAVOR="${2:-}"
+      shift 2
+      ;;
+    --arch)
+      ARCH="${2:-}"
+      shift 2
+      ;;
+    --out)
+      OUT_PATH="${2:-}"
+      shift 2
+      ;;
+    --gradle-xmx)
+      GRADLE_XMX="${2:-}"
+      shift 2
+      ;;
+    --skip-verify)
+      VERIFY="false"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "$API_URL" ]]; then
+  echo "ERROR: --api-url is required." >&2
+  usage >&2
+  exit 2
+fi
+
+if [[ ! "$API_URL" =~ ^https?://[^[:space:]]+$ ]]; then
+  echo "ERROR: --api-url must start with http:// or https:// (got '$API_URL')." >&2
+  exit 2
+fi
+
+if [[ "$API_URL" != */ ]]; then
+  API_URL="${API_URL}/"
+fi
+
+case "$MODE" in
+  release|profile|debug) ;;
+  *) echo "ERROR: --mode must be release, profile, or debug (got '$MODE')." >&2; exit 2 ;;
+esac
+
+case "$FLAVOR" in
+  dev|prod) ;;
+  *) echo "ERROR: --flavor must be dev or prod (got '$FLAVOR')." >&2; exit 2 ;;
+esac
+
+case "$ARCH" in
+  arm64) TARGET_PLATFORMS="android-arm64" ;;
+  arm32) TARGET_PLATFORMS="android-arm" ;;
+  x86_64) TARGET_PLATFORMS="android-x64" ;;
+  all) TARGET_PLATFORMS="android-arm,android-arm64,android-x64" ;;
+  *) echo "ERROR: --arch must be arm64, arm32, x86_64, or all (got '$ARCH')." >&2; exit 2 ;;
+esac
+
+APP_DIR="/src/omi/app"
+cd "$APP_DIR"
+
+# Configure Firebase local placeholder files (telemetry/Crashlytics/FCM are disabled at build & runtime)
+mkdir -p android/app/src/dev android/app/src/prod
+cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
+cp lib/firebase_options_local.dart lib/firebase_options_prod.dart
+cp setup/prebuilt/google-services-local.json android/app/src/dev/google-services.json
+cp setup/prebuilt/google-services-local.json android/app/src/prod/google-services.json
+
+# Signing keystore: use mounted /keystore/key.properties when provided, else prebuilt debug keystore
+if [[ -f /keystore/key.properties ]]; then
+  install -m 600 /keystore/key.properties android/key.properties
+else
+  install -m 600 setup/prebuilt/key.properties android/key.properties
+fi
+
+# Generate .dev.env and .env so envied codegen picks up API_BASE_URL for both flavors
+for env_file in .dev.env .env; do
+  cat > "$env_file" <<EOF
+API_BASE_URL=${API_URL}
+USE_WEB_AUTH=false
+USE_AUTH_CUSTOM_TOKEN=false
+EOF
+done
+
+# Configure Gradle memory & local.properties
+cat > android/local.properties <<EOF
+sdk.dir=${ANDROID_SDK_ROOT}
+flutter.sdk=/opt/flutter
+EOF
+
+MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+LOW_MEM="false"
+if [[ "$MEM_KB" -gt 0 && "$MEM_KB" -lt 8388608 ]]; then
+  LOW_MEM="true"
+fi
+if [[ -z "$GRADLE_XMX" ]]; then
+  if [[ "$LOW_MEM" == "true" ]]; then
+    GRADLE_XMX="2304m"
+  else
+    GRADLE_XMX="4096m"
+  fi
+fi
+
+METASPACE="512m"
+if [[ "$LOW_MEM" == "true" ]]; then
+  METASPACE="384m"
+fi
+
+if grep -q '^org\.gradle\.jvmargs=' android/gradle.properties; then
+  sed -i "s/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}/" android/gradle.properties
+else
+  echo "org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}" >> android/gradle.properties
+fi
+
+if [[ "$LOW_MEM" == "true" ]]; then
+  sed -i '/^org\.gradle\.caching=/d' android/gradle.properties
+  echo "org.gradle.caching=false" >> android/gradle.properties
+  echo "org.gradle.parallel=false" >> android/gradle.properties
+  echo "org.gradle.workers.max=1" >> android/gradle.properties
+  echo "android.r8.maxWorkers=1" >> android/gradle.properties
+  echo "kotlin.compiler.execution.strategy=in-process" >> android/gradle.properties
+  echo "systemProp.kotlin.daemon.jvm.options=-Xmx512m,-XX:MaxMetaspaceSize=256m" >> android/gradle.properties
+  echo "==> Low-memory mode (<8GiB RAM): Gradle -Xmx${GRADLE_XMX}, Kotlin daemon -Xmx512m, workers=1"
+fi
+
+PROFILE="local_dev"
+if [[ "$FLAVOR" == "prod" ]]; then
+  PROFILE="production"
+fi
+
+echo "==> Resolving Flutter packages and writing envied bindings"
+flutter pub get --offline || flutter pub get
+API_URL="$API_URL" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+api_url_literal = json.dumps(os.environ["API_URL"])
+for filename, part_of, cls in (
+    ("lib/env/dev_env.g.dart", "dev_env.dart", "_DevEnv"),
+    ("lib/env/prod_env.g.dart", "prod_env.dart", "_ProdEnv"),
+):
+    Path(filename).write_text(
+        f"""// GENERATED BY omi-build-android
+part of '{part_of}';
+
+final class {cls} {{
+  static const String? posthogApiKey = null;
+  static const String? apiBaseUrl = {api_url_literal};
+  static const String? intercomAppId = null;
+  static const String? intercomIOSApiKey = null;
+  static const String? intercomAndroidApiKey = null;
+  static const String? googleClientId = null;
+  static const String? googleClientSecret = null;
+  static const bool? useWebAuth = false;
+  static const bool? useAuthCustomToken = false;
+}}
+""",
+        encoding="utf-8",
+    )
+PY
+
+echo "==> Building Android APK (flavor=$FLAVOR mode=$MODE arch=$ARCH api=$API_URL)"
+export OMI_API_BASE_URL="$API_URL"
+GIT_SHA="$(git -C /src/omi rev-parse --short HEAD 2>/dev/null || echo unknown)"
+DART_DEFINES=(
+  "--dart-define=OMI_SELFHOSTED=true"
+  "--dart-define=OMI_SELFHOST_AUTH=true"
+  "--dart-define=OMI_APP_PROFILE=${PROFILE}"
+  "--dart-define=OMI_API_BASE_URL=${API_URL}"
+  "--dart-define=OMI_GIT_SHA=${GIT_SHA}"
+)
+
+if [[ "$LOW_MEM" == "true" && "$MODE" != "debug" ]]; then
+  echo "==> Pre-assembling Flutter AOT bundle outside Gradle JVM"
+  MODE_CAP="$(tr '[:lower:]' '[:upper:]' <<< "${MODE:0:1}")${MODE:1}"
+  INTERMEDIATE_DIR="/src/omi/app/build/app/intermediates/flutter/${FLAVOR}${MODE_CAP}"
+  mkdir -p "$INTERMEDIATE_DIR"
+  ENCODED_DEFINES="$(
+    API_URL="$API_URL" PROFILE="$PROFILE" GIT_SHA="$GIT_SHA" FLAVOR="$FLAVOR" python3 - <<'PY'
+import base64
+import json
+import os
+import subprocess
+
+ver = json.loads(subprocess.check_output(["flutter", "--version", "--machine"], text=True))
+defines = [
+    "OMI_SELFHOSTED=true",
+    "OMI_SELFHOST_AUTH=true",
+    f"OMI_APP_PROFILE={os.environ['PROFILE']}",
+    f"OMI_API_BASE_URL={os.environ['API_URL']}",
+    f"OMI_GIT_SHA={os.environ['GIT_SHA']}",
+    f"FLUTTER_APP_FLAVOR={os.environ['FLAVOR']}",
+    f"FLUTTER_VERSION={ver['frameworkVersion']}",
+    f"FLUTTER_CHANNEL={ver['channel']}",
+    f"FLUTTER_GIT_URL={ver['repositoryUrl']}",
+    f"FLUTTER_FRAMEWORK_REVISION={ver['frameworkRevision'][:10]}",
+    f"FLUTTER_ENGINE_REVISION={ver['engineRevision'][:10]}",
+    f"FLUTTER_DART_VERSION={ver['dartSdkVersion']}",
+]
+print(",".join(base64.b64encode(d.encode("utf-8")).decode("ascii") for d in defines))
+PY
+  )"
+  ARCH_LIST="${TARGET_PLATFORMS//,/ }"
+  RULES=()
+  for tp in $ARCH_LIST; do
+    RULES+=("android_aot_bundle_${MODE}_${tp}")
+  done
+  flutter assemble \
+    --no-version-check \
+    --depfile "${INTERMEDIATE_DIR}/flutter_build.d" \
+    --output "${INTERMEDIATE_DIR}" \
+    -dTargetFile=lib/main.dart \
+    -dTargetPlatform=android \
+    "-dBuildMode=${MODE}" \
+    -dTrackWidgetCreation=true \
+    -dTreeShakeIcons=true \
+    "--DartDefines=${ENCODED_DEFINES}" \
+    "-dFlavor=${FLAVOR}" \
+    "-dAndroidArchs=${ARCH_LIST}" \
+    -dMinSdkVersion=29 \
+    "${RULES[@]}"
+fi
+
+flutter build apk \
+  "--${MODE}" \
+  --flavor "$FLAVOR" \
+  --target-platform "$TARGET_PLATFORMS" \
+  "${DART_DEFINES[@]}"
+
+BUILT_APK="build/app/outputs/flutter-apk/app-${FLAVOR}-${MODE}.apk"
+if [[ ! -f "$BUILT_APK" ]]; then
+  echo "ERROR: Expected APK not found at $BUILT_APK" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$OUT_PATH")"
+cp -f "$BUILT_APK" "$OUT_PATH"
+sha256sum "$OUT_PATH" > "${OUT_PATH}.sha256"
+
+echo "==> Built APK: $OUT_PATH"
+ls -lh "$OUT_PATH"
+cat "${OUT_PATH}.sha256"
+
+if [[ "$VERIFY" == "true" ]]; then
+  echo "==> Verifying APK with aapt2 dump badging"
+  BADGING="$(aapt2 dump badging "$OUT_PATH")"
+  echo "$BADGING" | head -n 5
+  echo "$BADGING" | grep -q "^package: name="
+  echo "$BADGING" | grep -q "^launchable-activity:"
+
+  echo "==> Verifying configured API URL in AndroidManifest.xml"
+  MANIFEST_TREE="$(aapt2 dump xmltree "$OUT_PATH" --file AndroidManifest.xml)"
+  if ! echo "$MANIFEST_TREE" | grep -q "com.friend.ios.omi_api_base_url"; then
+    echo "ERROR: omi_api_base_url metadata missing from AndroidManifest.xml" >&2
+    exit 1
+  fi
+  if ! echo "$MANIFEST_TREE" | grep -Fq "$API_URL"; then
+    echo "ERROR: Configured API URL '$API_URL' not found in AndroidManifest.xml" >&2
+    exit 1
+  fi
+  echo "Verified API URL in manifest: $API_URL"
+fi

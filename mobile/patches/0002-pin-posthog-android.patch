@@ -1,0 +1,18 @@
+diff --git a/app/android/build.gradle b/app/android/build.gradle
+--- a/app/android/build.gradle
++++ b/app/android/build.gradle
+@@ -4,6 +4,14 @@ allprojects {
+         mavenCentral()
+     }
+     subprojects {
++        configurations.configureEach {
++            resolutionStrategy.eachDependency { details ->
++                if (details.requested.group == 'com.posthog' && details.requested.name == 'posthog-android') {
++                    details.useVersion('3.77.1')
++                    details.because('posthog_flutter 5.28.0 declares inclusive [3.51.0,4.0.0] which breaks on 4.0.0')
++                }
++            }
++        }
+         afterEvaluate { project ->
+             if (project.hasProperty('android')) {
+                 project.android {
