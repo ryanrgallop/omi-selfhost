@@ -12,6 +12,8 @@ import sys
 BLOCKED = re.compile(
     r"(/Users/[a-zA-Z0-9._-]+|/home/[a-zA-Z0-9._-]+|\.ts\.net\b|"
     r"\b100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.\d+\.\d+\b|"
+    r"\b(reWORK|omi-lab|local-active|mac-active)\b|"
+    r"\bBIZ-\d+\b|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|rwk_[A-Za-z0-9_-]{20,}|rwo_[A-Za-z0-9_-]{20,})",
 )
 

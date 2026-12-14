@@ -1,4 +1,4 @@
-"""Unit and container integration tests for native self-hosted auth (OSS-8).
+"""Unit and container integration tests for native self-hosted auth.
 
 Unit tests run directly against ``utils.selfhost_auth`` and ``utils.other.endpoints``
 with an in-memory Firestore double (no network or external services required).

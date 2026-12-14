@@ -7,7 +7,7 @@ index be50e0aea4..c67ef2ee18 100644
  
  
 +def interior_start_snap_seconds() -> float:
-+    """selfhost (BIZ-100): a live line whose start lies at most this far before an interior send cut moves to the cut.
++    """selfhost: a live line whose start lies at most this far before an interior send cut moves to the cut.
 +
 +    Parakeet stamps a sentence's first word up to ~0.26 s early (measured), into the trailing silence of the previous
 +    VAD piece, so the line straddles the cut and the translator refuses it ``discontinuous_interval``. 0 = upstream.
@@ -20,7 +20,7 @@ index be50e0aea4..c67ef2ee18 100644
 +
 +
 +def interior_gap_bridge_seconds() -> float:
-+    """selfhost (BIZ-111): a live line may span an interior VAD-gate cut whose skipped capture audio is at most this long.
++    """selfhost: a live line may span an interior VAD-gate cut whose skipped capture audio is at most this long.
 +
 +    The provider clock runs on across audio the gate did not send, so a sentence spoken across a short pause straddles
 +    a capture gap and the translator refused it ``discontinuous_interval`` (no capture window, so the speaker pass
@@ -170,15 +170,15 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: conversation_v3_outline
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: none}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55/65)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: conversation_v3_summary
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55/65)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: conversation_v3_summary_open
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55/65)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: app_generator
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: medium}
@@ -186,11 +186,11 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: conv_action_items
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55/65)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: conv_app_result
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: conv_app_select
      primary: {provider: openai, model: gpt-5-nano}
      provider_options: {reasoning_effort: low}
@@ -198,11 +198,11 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: conv_structure
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: daily_summary
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: daily_summary_simple
      primary: {provider: openai, model: gpt-5-nano}
      provider_options: {reasoning_effort: minimal}
@@ -210,7 +210,7 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: external_structure
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: followup
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: none}
@@ -218,11 +218,11 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: learnings
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: medium}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: memories
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: memory_category
      primary: {provider: openai, model: gpt-5-nano}
      provider_options: {reasoning_effort: minimal}
@@ -230,11 +230,11 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: memory_l1
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: low}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: memory_l2
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: medium}
-+    request_timeout_ms: 300000  # selfhost: local-active is slower than OpenAI (omi-lab BIZ-50/55)
++    request_timeout_ms: 300000  # selfhost: a local LLM is slower than OpenAI
    - feature: onboarding
      primary: {provider: openai, model: gpt-6-luna}
      provider_options: {reasoning_effort: none}
@@ -243,7 +243,7 @@ index a9b5620aa0..37e2e741a7 100644
    - feature: openglass
      primary: {provider: openai, model: gpt-6-luna}
 -    provider_options: {reasoning_effort: low}
-+    provider_options: {reasoning_effort: none}  # selfhost: low spends the 150-token cap on reasoning (omi-lab BIZ-50)
++    provider_options: {reasoning_effort: none}  # selfhost: low spends the 150-token cap on reasoning
    - feature: persona_chat
      primary: {provider: openai, model: gpt-5-nano}
      provider_options: {reasoning_effort: low}
@@ -255,7 +255,7 @@ index 1ac859c3d9..1068f8f527 100644
  
  POLICY_FILE = Path(__file__).resolve().parents[1] / 'config' / 'cache_policies.yaml'
  INTERNAL_POLICY = '_gateway_cache_policy'
-+# selfhost (omi-lab, 23 Nov 2026): the route's lane rides to an OpenAI-compatible upstream as the X-Omi-Lane header, so a
++# selfhost: the route's lane rides to an OpenAI-compatible upstream as the X-Omi-Lane header, so a
 +# local relay can tell interactive lanes from background ones. Gateway metadata: never part of the provider body.
 +UPSTREAM_LANE = '_gateway_upstream_lane'
  
@@ -411,7 +411,7 @@ index 189a15ea6c..f6a8944394 100644
 +    @property
 +    def effective_ms(self) -> int:
 +        # selfhost: LLM_GATEWAY_REQUEST_TIMEOUT_FLOOR_MS raises every route's deadline to at least this, so a slow local
-+        # model's answer is not thrown away and asked for again (omi-lab, 19 Nov). Unset = upstream behaviour. Applied
++        # model's answer is not thrown away and asked for again. Unset = upstream behaviour. Applied
 +        # where the deadline is used, not in the model, so route artifact digests are unchanged.
 +        raw = os.getenv('LLM_GATEWAY_REQUEST_TIMEOUT_FLOOR_MS', '').strip()
 +        try:
@@ -459,7 +459,7 @@ index 795d9310e6..6a92b903b7 100644
  if _local_storage_root is not None:
      _local_storage_root.mkdir(parents=True, exist_ok=True)
      app.mount('/_local/storage', StaticFiles(directory=_local_storage_root), name='local-storage')
-+    # selfhost (BIZ-97): innermost, so it sees uncompressed JSON; opt-in via OMI_LOCAL_STORAGE_PHONE_HOSTS.
++    # selfhost: innermost, so it sees uncompressed JSON; opt-in via OMI_LOCAL_STORAGE_PHONE_HOSTS.
 +    from utils.other.local_storage_phone_links import install_phone_links
 +
 +    install_phone_links(app)
@@ -483,8 +483,8 @@ index 3bf6ab5987..e4138fc77b 100644
          return 'en'
  
  
-+# selfhost (BIZ-81): extra form fields for the NIM request, e.g. the user's custom vocabulary as `keyterms`. Set by the
-+# Mac wrapper (omi-lab speech/parakeet_local.py) around one serialized transcription; upstream leaves it empty.
++# selfhost: extra form fields for the NIM request, e.g. the user's custom vocabulary as `keyterms`. Set by the
++# Mac wrapper (a local speech adapter) around one serialized transcription; upstream leaves it empty.
 +nim_form_extra: Callable[[], Dict[str, str]] = lambda: {}
 +
 +
@@ -526,7 +526,7 @@ index 89dcd080b8..7dab1053b7 100644
  def _cleanup_temp_voice_wavs(paths: List[str], uid: str) -> None:
      for path in paths:
 -        if path.startswith(f'/tmp/{uid}_') or Path(path).resolve().parent == Path('syncing', uid).resolve():
-+        # selfhost (omi-lab BIZ-104): the system temp dir (macOS: per-user $TMPDIR), as _voice_temp_wav_path writes.
++        # selfhost: the system temp dir (macOS: per-user $TMPDIR), as _voice_temp_wav_path writes.
 +        if (
 +            path.startswith(f'/tmp/{uid}_')
 +            or path.startswith(os.path.join(tempfile.gettempdir(), f'{uid}_'))
@@ -540,7 +540,7 @@ index 89dcd080b8..7dab1053b7 100644
              assert filename is not None
              if (suffix := Path(filename).suffix.lower()) in ('.wav', '.webm', '.mp4'):
 -                temp_path = f"/tmp/{uid}_{uuid.uuid4()}{suffix}"
-+                # selfhost (omi-lab BIZ-104): tempfile.gettempdir() is /tmp on Linux (unchanged) and the per-user $TMPDIR on
++                # selfhost: tempfile.gettempdir() is /tmp on Linux (unchanged) and the per-user $TMPDIR on
 +                # macOS, the only temp root owned_scratch_path accepts there; a hard /tmp failed every voice answer.
 +                temp_path = os.path.join(tempfile.gettempdir(), f"{uid}_{uuid.uuid4()}{suffix}")
                  await run_blocking(storage_executor, _save_wav, temp_path, file.file)
@@ -562,14 +562,14 @@ index 38e9088096..33565e93fd 100644
      )
  
  
-+# selfhost (BIZ-77): VAD pre-roll (0.3 s) + window lead-in (0.3 s); audio a line may carry from before a hiatus.
++# selfhost: VAD pre-roll (0.3 s) + window lead-in (0.3 s); audio a line may carry from before a hiatus.
 +_SELFHOST_HIATUS_PREROLL_SECONDS = 0.6
 +
 +
 +def _selfhost_text_on_capture_clock(
 +    segment: Dict[str, Any], timeline: CaptureTimeline, start_sample: int, end_sample: int
 +) -> None:
-+    """selfhost (BIZ-77, LIVE_TEXT_CAPTURE_CLOCK): move clock-only transcript times past capture hiatuses.
++    """selfhost (LIVE_TEXT_CAPTURE_CLOCK): move clock-only transcript times past capture hiatuses.
 +
 +    Clock-only (v1) text keeps provider time, which counts audio sent, so a pendant Bluetooth gap (no frames for ~10 s)
 +    collapses: text after it sits that much early and abuts the line before, where cross-speaker sentence repair
@@ -622,7 +622,7 @@ index d5a0298990..02b41274b0 100644
                      ).inc()
                      attribution = 'known_window' if known else capture_window_reason(written.capture_reasons.get(sid))
 +                    if not known:
-+                        # selfhost (omi-lab BIZ-111): the reason is otherwise only a metric; ids and times, no text.
++                        # selfhost: the reason is otherwise only a metric; ids and times, no text.
 +                        logger.info(
 +                            'omilab_capture_window_unknown conversation=%s segment=%s reason=%s start=%.2f end=%.2f new=%s',
 +                            conversation.id,
@@ -651,7 +651,7 @@ index fb223f581e..8702878aa6 100644
      promotion, vector sync, keyword sync, and KG extraction are backend-owned
      later stages.
      """
-+    # selfhost (BIZ-57): nothing in this repo promotes import evidence to memories (memory_import_candidates is never
++    # selfhost: nothing in this repo promotes import evidence to memories (memory_import_candidates is never
 +    # written). With the flag on, answer the pre-11-Aug non-canonical 403 so the desktop app saves its import as memories
 +    # through its own legacy batch path (OnboardingImportEvidenceService.isLegacyMemorySystemError).
 +    if os.getenv("MEMORY_IMPORT_LEGACY_MEMORIES", "").strip().lower() in {"1", "true", "yes"}:
@@ -668,7 +668,7 @@ index ae2624d2c3..6250794539 100644
  
  
 +def _selfhost_idle_run_flush_seconds() -> float:
-+    """selfhost (BIZ-77): close a live audio run idle this long at the next heartbeat; 0 (default) = upstream."""
++    """selfhost: close a live audio run idle this long at the next heartbeat; 0 (default) = upstream."""
 +    try:
 +        return max(0.0, float(os.getenv('PUSHER_IDLE_RUN_FLUSH_SECONDS', '0') or 0))
 +    except ValueError:
@@ -682,7 +682,7 @@ index ae2624d2c3..6250794539 100644
          # the last accepted run and its conversation. None until first audio
          # or after a conversation switch (which flushes the run).
          audio_timeline_last_end: Optional[float] = None
-+        # selfhost (BIZ-77): monotonic time of the last audio frame, for the idle run flush on heartbeats.
++        # selfhost: monotonic time of the last audio frame, for the idle run flush on heartbeats.
 +        selfhost_last_audio_at: Optional[float] = None
  
          async def commit_durable_window(window: RetainedPcmWindow, *, tail: bool = False) -> Optional[AudioReceipt]:
@@ -700,7 +700,7 @@ index ae2624d2c3..6250794539 100644
  
              # Heartbeat (data-frame keepalive from backend to reset GKE ILB idle timer)
              if header_type == 100:
-+                # selfhost (BIZ-77): a run is otherwise stored only when the next audio arrives, 60 s of audio
++                # selfhost: a run is otherwise stored only when the next audio arrives, 60 s of audio
 +                # accumulate or the socket closes. The pendant goes quiet after speech, so the last run of a
 +                # stretch could sit in memory for minutes, after the app's safety WAL was already checked
 +                # against stored live audio (and re-transcribed beside it). Close an idle run on the heartbeat.
@@ -796,7 +796,7 @@ index 65acf6e86a..d979db16ac 100644
  
  
 +def test_selfhost_key_every_line_attributes_continuing_turns(monkeypatch):
-+    """selfhost (omi-lab BIZ-111): a wearer sentence that continues the wearer's turn keeps its speaker key."""
++    """selfhost: a wearer sentence that continues the wearer's turn keeps its speaker key."""
 +    from utils.conversations import transcript_for_llm
 +
 +    monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_a, **_k: None)
@@ -1081,7 +1081,7 @@ index 0000000000..0c244a084a
 --- /dev/null
 +++ b/backend/tests/unit/test_local_storage_phone_links.py
 @@ -0,0 +1,65 @@
-+"""selfhost (BIZ-97): links handed to a phone on a non-loopback host point at that host."""
++"""selfhost: links handed to a phone on a non-loopback host point at that host."""
 +
 +from fastapi import FastAPI
 +from fastapi.responses import PlainTextResponse, StreamingResponse
@@ -1152,7 +1152,7 @@ index 0000000000..d323191191
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_backfill_inline.py
 @@ -0,0 +1,67 @@
-+"""selfhost (BIZ-75): SYNC_BACKFILL_INLINE_ENABLED runs backfill uploads inline instead of failing closed.
++"""selfhost: SYNC_BACKFILL_INLINE_ENABLED runs backfill uploads inline instead of failing closed.
 +
 +Offline pendant audio older than SYNC_FRESH_MAX_AGE_SECONDS (6 h) classifies as backfill. Without Cloud Tasks the
 +upstream route answers 503 backfill_capacity forever, so the phone retries the oldest file every 30 s and nothing
@@ -1225,7 +1225,7 @@ index 0000000000..704d822944
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_daily_summary_escaped_quotes.py
 @@ -0,0 +1,37 @@
-+"""selfhost (omi-lab BIZ-111): a valid daily-summary JSON whose text quotes something is kept, not the fallback.
++"""selfhost: a valid daily-summary JSON whose text quotes something is kept, not the fallback.
 +
 +Upstream's repair step un-escaped every \\" before parsing, so valid JSON with a quoted word in the overview failed
 +("Expecting ',' delimiter") and the day got the 30-character fallback. Reuses the generator fixture of
@@ -1268,7 +1268,7 @@ index 0000000000..0785e1f61c
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_gateway_upstream_lane.py
 @@ -0,0 +1,52 @@
-+"""Selfhost (omi-lab): the gateway sends the route's lane to an OpenAI-compatible upstream as X-Omi-Lane, never in the body."""
++"""Selfhost (selfhost): the gateway sends the route's lane to an OpenAI-compatible upstream as X-Omi-Lane, never in the body."""
 +import asyncio
 +import json
 +
@@ -1326,7 +1326,7 @@ index 0000000000..4ecdde3bfe
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_interior_gap_bridge.py
 @@ -0,0 +1,55 @@
-+"""selfhost (omi-lab BIZ-111): a live line may span a short interior VAD-gate cut (AUDIO_TIMELINE_INTERIOR_GAP_BRIDGE_SECONDS)."""
++"""selfhost: a live line may span a short interior VAD-gate cut (AUDIO_TIMELINE_INTERIOR_GAP_BRIDGE_SECONDS)."""
 +
 +import pytest
 +
@@ -1387,7 +1387,7 @@ index 0000000000..981b40c430
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_interior_start_snap.py
 @@ -0,0 +1,83 @@
-+"""selfhost (BIZ-100): AUDIO_TIMELINE_INTERIOR_START_SNAP_SECONDS.
++"""selfhost: AUDIO_TIMELINE_INTERIOR_START_SNAP_SECONDS.
 +
 +A live line whose provider start lies a few hundred ms before an interior VAD cut (Parakeet's early first word) keeps
 +its capture clock by starting at the cut, instead of being refused ``discontinuous_interval``. Off by default.
@@ -1438,7 +1438,7 @@ index 0000000000..981b40c430
 +
 +def test_translate_default_off_keeps_upstream_refusal(monkeypatch):
 +    monkeypatch.delenv('AUDIO_TIMELINE_INTERIOR_START_SNAP_SECONDS', raising=False)
-+    out = _translator().translate([{'start': 4.86, 'end': 8.0, 'text': 'I live in Carlsbad'}])
++    out = _translator().translate([{'start': 4.86, 'end': 8.0, 'text': 'I live in Portland'}])
 +    assert '_capture_start_sample' not in out[0]
 +    assert out[0]['start'] == 4.86
 +
@@ -1446,7 +1446,7 @@ index 0000000000..981b40c430
 +@pytest.mark.parametrize('value', ['0.4', '1'])
 +def test_translate_snaps_start_to_the_cut(monkeypatch, value):
 +    monkeypatch.setenv('AUDIO_TIMELINE_INTERIOR_START_SNAP_SECONDS', value)
-+    out = _translator().translate([{'start': 4.86, 'end': 8.0, 'text': 'I live in Carlsbad'}])
++    out = _translator().translate([{'start': 4.86, 'end': 8.0, 'text': 'I live in Portland'}])
 +    assert out[0]['_capture_start_sample'] == 7 * RATE
 +    assert out[0]['_capture_end_sample'] == 10 * RATE
 +    # Text start moves to the cut (1 us past it, so the gate remap's float checkpoint takes the later piece);
@@ -1476,7 +1476,7 @@ index 0000000000..5d050687d8
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_live_batch_store.py
 @@ -0,0 +1,92 @@
-+"""selfhost (omi-lab BIZ-122): live lines are proven on the live store when the safety WAL copy overlaps it.
++"""selfhost: live lines are proven on the live store when the safety WAL copy overlaps it.
 +
 +Mirror of test_speaker_sync_store.two_stores with the stores swapped: the live .batch.enc chunks carry the voices
 +and the pendant's re-uploaded WAL (.opus.enc) overlaps them with one wrong voice. Without the seam every live line
@@ -1574,7 +1574,7 @@ index 0000000000..2205b183b0
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_live_text_capture_clock.py
 @@ -0,0 +1,74 @@
-+"""selfhost (BIZ-77): LIVE_TEXT_CAPTURE_CLOCK puts clock-only live text past a capture hiatus.
++"""selfhost: LIVE_TEXT_CAPTURE_CLOCK puts clock-only live text past a capture hiatus.
 +
 +Pendant 19 Nov: no Bluetooth frames for ~10 s mid-stream. Provider time counts audio sent, so text after the gap sat
 +10 s early, abutted the line before it, and cross-speaker sentence repair (< 3 s apart) merged the two
@@ -1654,7 +1654,7 @@ index 0000000000..1c49265917
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_local_account_storage_purge.py
 @@ -0,0 +1,77 @@
-+"""selfhost (omi-lab BIZ-90): account deletion purges the deleted user's files on the filesystem adapter.
++"""selfhost: account deletion purges the deleted user's files on the filesystem adapter.
 +
 +Upstream skips both storage purges on the local/offline stage. With OMI_LOCAL_ACCOUNT_STORAGE_PURGE=true the purge
 +runs on Omi's local adapter, also sweeps screen frames and frame requests, leaves no folder named after the uid, and
@@ -1737,7 +1737,7 @@ index 0000000000..48d444145b
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_local_blob_updated.py
 @@ -0,0 +1,51 @@
-+"""selfhost (omi-lab BIZ-101): LocalBlob.updated, so playback's failed-merge retry works on local storage."""
++"""selfhost: LocalBlob.updated, so playback's failed-merge retry works on local storage."""
 +
 +import datetime
 +import os
@@ -1794,7 +1794,7 @@ index 0000000000..864379f962
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_local_storage_absolute_names.py
 @@ -0,0 +1,37 @@
-+"""selfhost (omi-lab BIZ-104): voice-message transcription names its temp blob by an absolute /tmp path; with
++"""selfhost: voice-message transcription names its temp blob by an absolute /tmp path; with
 +OMI_LOCAL_STORAGE_ABSOLUTE_NAMES the local adapter keys it without the leading slash (upload, URL, delete agree)."""
 +from pathlib import Path
 +
@@ -1837,7 +1837,7 @@ index 0000000000..2ab72a38ff
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_maps_provider.py
 @@ -0,0 +1,112 @@
-+"""selfhost (BIZ-84): OMI_MAPS_BASE_URL sends Maps geocoding and static-map renders to a local service.
++"""selfhost: OMI_MAPS_BASE_URL sends Maps geocoding and static-map renders to a local service.
 +
 +Unset, every URL and key is upstream's. Set, all four call sites (sync and async geocode, city geocode, static
 +map) use the local base, and the real GOOGLE_MAPS_API_KEY is never sent there.
@@ -1955,7 +1955,7 @@ index 0000000000..d9b0cd0afa
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_memory_import_legacy.py
 @@ -0,0 +1,48 @@
-+"""selfhost (BIZ-57): MEMORY_IMPORT_LEGACY_MEMORIES sends desktop imports down the app's legacy memory path.
++"""selfhost: MEMORY_IMPORT_LEGACY_MEMORIES sends desktop imports down the app's legacy memory path.
 +
 +Nothing in the backend promotes /v3/memory-imports/batch evidence to memories, so with the flag on the route answers
 +the 403 the desktop app treats as "legacy memory system" and the app saves the import through /v3/memories/batch.
@@ -2009,9 +2009,9 @@ index 0000000000..da5f5a3900
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_observation_intake_per_item.py
 @@ -0,0 +1,152 @@
-+"""selfhost (BIZ-98): OMI_OBSERVATION_INTAKE_PER_ITEM settles observation intake per item.
++"""selfhost: OMI_OBSERVATION_INTAKE_PER_ITEM settles observation intake per item.
 +
-+Upstream fails the whole batch when one decision doesn't parse or breaks the promotion rule, so on local-active no
++Upstream fails the whole batch when one decision doesn't parse or breaks the promotion rule, so on a local LLM no
 +memory was ever promoted. With the flag: valid decisions settle, an unsafe promotion becomes review, an unparseable
 +decision gets one retry and then review. Unset, Omi's planner is used unchanged.
 +"""
@@ -2167,7 +2167,7 @@ index 0000000000..d0d35847ec
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_parakeet_keyterms.py
 @@ -0,0 +1,110 @@
-+"""selfhost (BIZ-81): the user's custom vocabulary reaches Parakeet on the window lane and the recorded lane.
++"""selfhost: the user's custom vocabulary reaches Parakeet on the window lane and the recorded lane.
 +
 +Upstream drops `keywords` for Parakeet; with PARAKEET_KEYTERMS_ENABLED=true each Parakeet POST carries them in the
 +X-Omi-Lab-Keyterms header (URL-quoted JSON). Off (the default), requests are exactly upstream's.
@@ -2283,7 +2283,7 @@ index 0000000000..2d70612b7d
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_parakeet_words.py
 @@ -0,0 +1,58 @@
-+"""selfhost (BIZ-77): TDT word timings reach committed live capture coverage on the Parakeet window lane.
++"""selfhost: TDT word timings reach committed live capture coverage on the Parakeet window lane.
 +
 +Without provider words a live Parakeet session commits no source-frame coverage (`missing_source_position`), so a
 +pendant safety-WAL upload that carries capture evidence is re-transcribed whole and its sentences are doubled.
@@ -2347,7 +2347,7 @@ index 0000000000..23f7a94791
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_prerecorded_auto_language.py
 @@ -0,0 +1,37 @@
-+"""selfhost (omi-lab BIZ-111): undetermined pre-recorded language served on Parakeet, not Modulate."""
++"""selfhost: undetermined pre-recorded language served on Parakeet, not Modulate."""
 +
 +import os
 +import unittest
@@ -2390,7 +2390,7 @@ index 0000000000..cf072c8f1e
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_pusher_idle_run_flush.py
 @@ -0,0 +1,83 @@
-+"""selfhost (BIZ-77): PUSHER_IDLE_RUN_FLUSH_SECONDS closes an idle live run on the backend's heartbeat.
++"""selfhost: PUSHER_IDLE_RUN_FLUSH_SECONDS closes an idle live run on the backend's heartbeat.
 +
 +Upstream stores a live run only when the next audio arrives, 60 s of audio accumulate or the socket closes. On the
 +pendant the last run of a stretch sat in memory for 6.5 min (19 Nov 16:52:50Z run, stored 16:59:20Z), after the
@@ -2479,7 +2479,7 @@ index 0000000000..396e3f1418
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_releases_snapshot.py
 @@ -0,0 +1,62 @@
-+"""selfhost (omi-lab BIZ-116): releases read from a local snapshot, never from GitHub."""
++"""selfhost: releases read from a local snapshot, never from GitHub."""
 +
 +import json
 +from unittest.mock import patch
@@ -2547,7 +2547,7 @@ index 0000000000..6203128a5d
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_s1_unproven_energy_cut.py
 @@ -0,0 +1,65 @@
-+"""selfhost (BIZ-77): an S1-mapped safety WAL keeps the energy cut unless the live row proved source positions.
++"""selfhost: an S1-mapped safety WAL keeps the energy cut unless the live row proved source positions.
 +
 +The live envelope is `unknown` when the STT lane reports no words or the committed runs overflow S1's 4 KB envelope.
 +S1 frame coverage then subtracts nothing, so skipping the energy cut (`s1_mapped`) re-transcribed the whole WAL beside
@@ -2618,7 +2618,7 @@ index 0000000000..6dd0011eac
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_safety_wal_clock_aligned.py
 @@ -0,0 +1,126 @@
-+"""selfhost (BIZ-77): an energy-cut safety WAL is already on the live clock, so the fleet dedupe needs no anchors.
++"""selfhost: an energy-cut safety WAL is already on the live clock, so the fleet dedupe needs no anchors.
 +
 +Pendant replay 19 Nov (proof_wal_repeat.py --evidence --noise-dbfs -60): the energy cut skipped 28 s of the WAL and the
 +kept slices were renamed onto the live clock, but one sentence where live picked up stayed doubled. The fleet matcher
@@ -2750,7 +2750,7 @@ index 0000000000..de8b695c21
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_safety_wal_edge_tiles.py
 @@ -0,0 +1,149 @@
-+"""selfhost (BIZ-77): SYNC_SAFETY_WAL_EDGE_TILES lets the energy cut prove a safety WAL's edges.
++"""selfhost: SYNC_SAFETY_WAL_EDGE_TILES lets the energy cut prove a safety WAL's edges.
 +
 +Pendant run 19 Nov (recording 65bd4b59): a ~10 s Bluetooth gap split the phone's WAL into pieces whose ends never fill a
 +whole six-second grid tile, and live began 2 s into the first piece. Upstream's grid could only test the middle tiles,
@@ -2905,7 +2905,7 @@ index 0000000000..b77ae3e7dc
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_safety_wal_raw_live.py
 @@ -0,0 +1,76 @@
-+"""selfhost (BIZ-77): SYNC_SAFETY_WAL_RAW_LIVE lets the safety-WAL cut probe committed raw live windows.
++"""selfhost: SYNC_SAFETY_WAL_RAW_LIVE lets the safety-WAL cut probe committed raw live windows.
 +
 +A live run is committed as a raw window first and projected into chunks/ ~60 s later (pendant 19 Nov: raw 16:59:20Z,
 +batch 17:00:22Z). Upstream lists chunks/ only (include_raw False), so a WAL checked inside that minute saw no live audio
@@ -2987,7 +2987,7 @@ index 0000000000..3c153fbaae
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_safety_wal_tile_clock.py
 @@ -0,0 +1,126 @@
-+"""selfhost (BIZ-77): SYNC_SAFETY_WAL_TILE_CLOCK gives every six-second tile of the energy cut its own clock.
++"""selfhost: SYNC_SAFETY_WAL_TILE_CLOCK gives every six-second tile of the energy cut its own clock.
 +
 +Pendant run 19 Nov 17:41Z: the app names a WAL piece `now - delay - frames/50`, so a piece holding frames from both
 +sides of a Bluetooth gap is stamped late by the gap and jumps inside (measured per-piece offsets +0.11, -6.27, +0.13 s).
@@ -3119,7 +3119,7 @@ index 0000000000..5495f850fd
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_speaker_cached_repass.py
 @@ -0,0 +1,31 @@
-+"""selfhost (omi-lab BIZ-111): a second speaker pass with every line cached must not refuse 'no_proven_window'.
++"""selfhost: a second speaker pass with every line cached must not refuse 'no_proven_window'.
 +
 +Placed lines are cached as capture-span:<id>:<window>; upstream's "anything cached?" test looked them up by line
 +id, so a re-pass (reprocess) with nothing pending and one unplaceable line refused and forced the conversation to
@@ -3156,7 +3156,7 @@ index 0000000000..71dca1ccc9
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_speaker_read_caps.py
 @@ -0,0 +1,53 @@
-+"""selfhost (omi-lab BIZ-110): speaker audio read caps come from SELFHOST_SPEAKER_READ_* with upstream defaults."""
++"""selfhost: speaker audio read caps come from SELFHOST_SPEAKER_READ_* with upstream defaults."""
 +
 +import importlib
 +import os
@@ -3215,7 +3215,7 @@ index 0000000000..4c257f8da3
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_speaker_stale_keys.py
 @@ -0,0 +1,115 @@
-+"""selfhost (omi-lab BIZ-111): a second speaker pass must not erase the owner through stale cluster ids.
++"""selfhost: a second speaker pass must not erase the owner through stale cluster ids.
 +
 +Two passes over one conversation (reprocess, or a pass resuming from the cache). A line the second pass does not assign
 +keeps the first pass's cluster id in the same scope. Upstream: (a) a contradicted short line stays inside the owner's
@@ -3336,7 +3336,7 @@ index 0000000000..61fb1dec64
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_v3_home_word_minimum.py
 @@ -0,0 +1,43 @@
-+"""selfhost (omi-lab BIZ-109): the v3 Home word minimum is configurable; unset keeps upstream's 300."""
++"""selfhost: the v3 Home word minimum is configurable; unset keeps upstream's 300."""
 +
 +import os
 +from unittest.mock import patch
@@ -3385,10 +3385,10 @@ index 0000000000..862a055275
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_v3_rebase_slack.py
 @@ -0,0 +1,215 @@
-+"""BIZ-95: a late synced line that starts inside a finished v3 conversation and runs past its end must end up in
++"""a late synced line that starts inside a finished v3 conversation and runs past its end must end up in
 +exactly one derived conversation, and no conversation may hold a line outside its own [started_at, finished_at].
 +
-+Seen on `ryan` 20 Nov (ids/timings only): after the Pixel's backfill re-send, 18 segment ids sat in 2-3 derived rows,
++Regression case: after a phone backfill re-send, 18 segment ids sat in 2-3 derived rows,
 +and row 2cf7fef8 held lines up to 20:57:04 while its finished_at was 20:55:49. Read from code (selfhost 417fae03d3):
 +service._match time-matches a fresh window onto any overlapping existing row; planner.build freezes a finished row's
 +bounds but appends every window line; preserve_finished_windows later finds no owner for a line outside the row's span,
@@ -3570,9 +3570,9 @@ index 0000000000..862a055275
 +
 +
 +@pytest.mark.asyncio
-+@pytest.mark.parametrize('jitter', [0.0, 1e-6, 5e-4])  # measured on ryan 20 Nov: <= 0.2 us
++@pytest.mark.parametrize('jitter', [0.0, 1e-6, 5e-4])  # observed float jitter: <= 0.2 us
 +async def test_sync_recording_merged_into_another_keeps_one_owner(strict, monkeypatch, jitter):
-+    # Ryan 19 Nov: sync recording 2118fdba (deleted, sync_merged_into f115c170) after its lines were built.
++    # Regression: a sync recording deleted and merged into another recording after its lines were built.
 +    # Here r2's lines get their own row first; then r2 is merged into r: r2 deleted, its segments (same ids)
 +    # appended to r on r's clock (optionally with float jitter from the re-basing), and the builder runs again.
 +    monkeypatch.setenv('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', '120')
@@ -3606,7 +3606,7 @@ index 0000000000..d189c6846c
 --- /dev/null
 +++ b/backend/tests/unit/test_selfhost_v3_superseded_aliases.py
 @@ -0,0 +1,66 @@
-+"""selfhost (omi-lab BIZ-111): re-planning a finished v3 copy while its recording grows keeps one audio alias.
++"""selfhost: re-planning a finished v3 copy while its recording grows keeps one audio alias.
 +
 +Synthetic data only; no model calls.
 +"""
@@ -3678,7 +3678,7 @@ index 0000000000..8bfa86eab3
 --- /dev/null
 +++ b/backend/tests/unit/test_v3_alias_audio_chunks.py
 @@ -0,0 +1,97 @@
-+"""selfhost (BIZ-98): speaker readers follow v3 recording audio aliases, limited to the conversation's manifest."""
++"""selfhost: speaker readers follow v3 recording audio aliases, limited to the conversation's manifest."""
 +
 +import pytest
 +
@@ -3741,7 +3741,7 @@ index 0000000000..8bfa86eab3
 +
 +
 +def test_superseded_file_version_follows_to_current_file(monkeypatch, stores):
-+    # BIZ-111: the recording grew after the copy was planned; its file is now f2 and f1 is a legacy id.
++    # the recording grew after the copy was planned; its file is now f2 and f1 is a legacy id.
 +    monkeypatch.setenv('OMI_V3_SPEAKER_AUDIO_ALIASES', 'true')
 +    conversations, _, _ = stores
 +    conversations[REC]['audio_files'] = [{'id': 'f2', 'legacy_ids': ['f1'], 'chunk_timestamps': [100.0, 160.0, 300.0]}]
@@ -3797,7 +3797,7 @@ index b12b4f894f..5a38e2f343 100644
 +    ) -> Optional[Tuple[int, int]]:
          """Translate a provider interval to capture samples.
  
-+        selfhost (omi-lab BIZ-111): ``bridge_samples`` > 0 accepts an interior capture gap of at most that many samples
++        selfhost: ``bridge_samples`` > 0 accepts an interior capture gap of at most that many samples
 +        between spans that are contiguous on the provider axis (audio the VAD gate kept from the provider but which the
 +        stored recording holds). 0 = upstream.
 +
@@ -3819,7 +3819,7 @@ index b12b4f894f..5a38e2f343 100644
          return (start_capture, end_capture)
  
 +    def interior_start_snap(self, provider_first_sample: int, provider_last_sample: int, max_samples: int) -> Optional[int]:
-+        """selfhost (BIZ-100): the next span's start when only a short leading sliver precedes an interior cut.
++        """selfhost: the next span's start when only a short leading sliver precedes an interior cut.
 +
 +        ``provider_first_sample`` lies inside a span that is followed by a discontinuous span (a VAD cut),
 +        at most ``max_samples`` and at most a quarter of the interval before the next span starts, and the interval
@@ -3873,7 +3873,7 @@ index b12b4f894f..5a38e2f343 100644
          translated.append(segment)
  
      def _reject(self, segment: Dict, reason: str) -> None:
-+        if os.getenv('OMILAB_TRANSLATOR_TRACE'):  # selfhost (omi-lab BIZ-111) diagnostic: times only, no text
++        if os.getenv('OMILAB_TRANSLATOR_TRACE'):  # selfhost diagnostic: times only, no text
 +            try:
 +                r = float(self.provider_sample_rate)
 +                a, b = float(segment['start']), float(segment['end'])
@@ -3968,13 +3968,13 @@ index 7369436d45..2950e8d689 100644
  # Ring-drained pendant audio arrives as ~10s objects, so the teaching budget of 32
  # proves only the first minutes of a long recording. The read deadline still applies.
 -PER_WINDOW_MAX_DOWNLOADS = 600
-+PER_WINDOW_MAX_DOWNLOADS = int(os.getenv('SELFHOST_SPEAKER_READ_PER_WINDOW_MAX_DOWNLOADS', '600'))  # selfhost BIZ-110
++PER_WINDOW_MAX_DOWNLOADS = int(os.getenv('SELFHOST_SPEAKER_READ_PER_WINDOW_MAX_DOWNLOADS', '600'))  # selfhost
  # Proving more windows than can be embedded loses them all: keep time per proven window.
  PER_WINDOW_EMBED_RESERVE_SECONDS = 0.25
 -PER_WINDOW_MAX_PCM_BYTES = 128 * 1024 * 1024
 +PER_WINDOW_MAX_PCM_BYTES = int(
 +    os.getenv('SELFHOST_SPEAKER_READ_PER_WINDOW_MAX_PCM_BYTES', str(128 * 1024 * 1024))
-+)  # selfhost BIZ-110
++)  # selfhost
  
  
  def resolver_reason(reason: str) -> None:
@@ -3991,7 +3991,7 @@ index 7369436d45..2950e8d689 100644
 +
 +
 +def _selfhost_settle_stale_keys(conversation, speaker_ids, identities, identity_statuses, scope, contradicted) -> None:
-+    """selfhost (omi-lab BIZ-111): keep one owner cluster when a pass leaves an earlier owner decision outside it.
++    """selfhost: keep one owner cluster when a pass leaves an earlier owner decision outside it.
 +
 +    owner_attribution.speaker_role_map drops the owner role for the whole conversation (no "about you" memories,
 +    no wearer tasks) when (a) an undecided line sits inside the owner's cluster, or (b) a second cluster holds an
@@ -4039,7 +4039,7 @@ index 7369436d45..2950e8d689 100644
          }
          pending = [s for s in pending if s.id not in abstained and s.id is not None]
 -        if abstained and not pending and not any(s.id not in abstained and s.id in cache for s in segments):
-+        # selfhost (omi-lab BIZ-111): the cache is keyed capture-span:<id>:<window> for placed lines (keys above), so a
++        # selfhost: the cache is keyed capture-span:<id>:<window> for placed lines (keys above), so a
 +        # pass with every line cached found nothing by line id and refused 'no_proven_window' (forcing 'unavailable').
 +        cache_key = (lambda s: keys.get(s.id, s.id)) if _selfhost_stale_keys() else (lambda s: s.id)
 +        if abstained and not pending and not any(s.id not in abstained and cache_key(s) in cache for s in segments):
@@ -4079,7 +4079,7 @@ index d3cbb463ea..a73a3a5c4c 100644
          scope = segment.speaker_id_scope or ''
          if not scope or scope.startswith(BATCH_CONVERSATION_SCOPE):
              scope = (getattr(segment, 'provider_speaker', None) or {}).get('scope') or ''
-+        live_window = _selfhost_live_window(segment, scope, placement, index)  # selfhost (omi-lab BIZ-122)
++        live_window = _selfhost_live_window(segment, scope, placement, index)  # selfhost
 +        if live_window is not None:
 +            candidates[segment.id] = (live_window, BATCH_STORE)
 +            live_ids.add(segment.id)
@@ -4102,7 +4102,7 @@ index d3cbb463ea..a73a3a5c4c 100644
      return proven
 +
 +
-+# selfhost (omi-lab BIZ-122): a pendant reconnect stores the safety WAL (.opus.enc) over moments the live socket already
++# selfhost: a pendant reconnect stores the safety WAL (.opus.enc) over moments the live socket already
 +# stored (.batch.enc), so locate() refuses the live lines there as ambiguous. A live line's capture window is timed on
 +# the live receiver's clock, the clock of the .batch.enc spans (that is how locate proves capture_span), so the batch
 +# store alone can prove it, as sync: lines are proven on their own store above. Readers then cut only .batch.enc.
@@ -4143,7 +4143,7 @@ index bbe443af6c..4522ce4949 100644
  
  
 +def _key_every_line() -> bool:
-+    # selfhost (omi-lab BIZ-111)
++    # selfhost
 +    return os.getenv('SELFHOST_NOTES_KEY_EVERY_LINE', '').strip().lower() in ('1', 'true', 'on')
 +
 +
@@ -4155,7 +4155,7 @@ index bbe443af6c..4522ce4949 100644
              segment_text = escape_spoken_wake_word_marker(segment_text)
          speaker_key = display.for_segment(segment).key
 -        header = f'[{segment_id}]' if speaker_key == previous_speaker else f'[{segment_id} {speaker_key}]'
-+        # selfhost (omi-lab BIZ-111): with SELFHOST_NOTES_KEY_EVERY_LINE on, every line carries its speaker key.
++        # selfhost: with SELFHOST_NOTES_KEY_EVERY_LINE on, every line carries its speaker key.
 +        # Upstream keys a line only when the speaker changes, so the wearer's continuing sentences reach the notes
 +        # model unattributed and its owner rules drop them as tasks (the v2 renderer already keys every line).
 +        repeat = speaker_key == previous_speaker and not _key_every_line()
@@ -4197,7 +4197,7 @@ index 1cd32c3a55..1fb81791f6 100644
  from typing import Any
  
  CAP = timedelta(hours=2)
-+# selfhost (omi-lab BIZ-95): a sync merge re-bases the donor's lines onto the survivor recording's clock with float
++# selfhost: a sync merge re-bases the donor's lines onto the survivor recording's clock with float
 +# noise (sub-millisecond, measured on a real wear). Without slack, a finished conversation's last line can end a hair
 +# past its stored finished_at, lose its owner on the next pass and be copied into a second conversation.
 +REBASE_SLACK = timedelta(milliseconds=1)
@@ -4210,7 +4210,7 @@ index 1cd32c3a55..1fb81791f6 100644
          known_files = {af['id'] for af in files}
 -        files.extend(af for af in existing.get('audio_files') or [] if af['id'] not in known_files)
 +        files.extend(
-+            af  # selfhost (omi-lab BIZ-111): superseded recording-file aliases map to the current file
++            af  # selfhost: superseded recording-file aliases map to the current file
 +            for af in superseded_aliases.current(existing.get('audio_files') or [], recordings)
 +            if af['id'] not in known_files
 +        )
@@ -4249,7 +4249,7 @@ index 14364ca81f..b047bfcc97 100644
  from utils.executors import db_executor, run_blocking, start_background_task
  
 -MAX_RENEWAL_SECONDS = 900
-+# selfhost: OMI_V3_MAX_RENEWAL_SECONDS lets a slow local model finish instead of losing custody (omi-lab, 19 Nov).
++# selfhost: OMI_V3_MAX_RENEWAL_SECONDS lets a slow local model finish instead of losing custody.
 +MAX_RENEWAL_SECONDS = float(os.getenv('OMI_V3_MAX_RENEWAL_SECONDS', '') or 900)
  
  
@@ -4260,7 +4260,7 @@ index 0000000000..efb6a523a4
 --- /dev/null
 +++ b/backend/utils/conversations/v3/superseded_aliases.py
 @@ -0,0 +1,38 @@
-+"""selfhost (omi-lab BIZ-111): a finished v3 copy keeps one audio alias per recording file, not one per version of it.
++"""selfhost: a finished v3 copy keeps one audio alias per recording file, not one per version of it.
 +
 +A recording's audio file gets a new id each time its chunks grow; the old id moves into the new file's
 +``legacy_ids`` (``utils.other.playback_identity.retain_aliases``). The planner keeps a finished copy's existing aliases
@@ -4311,7 +4311,7 @@ index e59ecfa2eb..4c0da32fd1 100644
 +
 +
 +def home_word_minimum():
-+    # selfhost (omi-lab BIZ-109): SELFHOST_V3_HOME_WORD_MINIMUM sets the word count under which a finished,
++    # selfhost: SELFHOST_V3_HOME_WORD_MINIMUM sets the word count under which a finished,
 +    # auto-ended v3 conversation is hidden from Home (0 hides none). Unset or invalid keeps upstream's 300.
 +    try:
 +        value = int(os.getenv('SELFHOST_V3_HOME_WORD_MINIMUM', '').strip())
@@ -4343,8 +4343,8 @@ index de2f40af7f..3c7f2769a0 100644
  MAX_PAGES = 20  # Safety cap to prevent runaway pagination
  
  
-+# selfhost (omi-lab BIZ-116): the release list as a local JSON file (GitHub's own release objects, written by the
-+# omi-lab mirror). An asset the mirror copied carries `selfhost_local_path` (relative to the local storage root); its
++# selfhost: the release list as a local JSON file (GitHub's own release objects, written by the
++# selfhost mirror). An asset the mirror copied carries `selfhost_local_path` (relative to the local storage root); its
 +# download link is rebuilt on the local storage base, and any other asset loses its github.com link. Unset = upstream.
 +SELFHOST_RELEASES_FILE_ENV = 'SELFHOST_GITHUB_RELEASES_FILE'
 +
@@ -4378,7 +4378,7 @@ index de2f40af7f..3c7f2769a0 100644
      macos.omi.me download endpoint keeps serving the previous DMG link.
      """
  
-+    # selfhost (omi-lab BIZ-116): read releases from a local snapshot and never call GitHub.
++    # selfhost: read releases from a local snapshot and never call GitHub.
 +    snapshot = os.getenv(SELFHOST_RELEASES_FILE_ENV)
 +    if snapshot:
 +        return _selfhost_snapshot_releases(snapshot, tag_filter)
@@ -4399,7 +4399,7 @@ index 4ce2677d78..db9500e8e0 100644
 -        response = response.replace('\\"', '"')
 -
 -        summary_data = DailySummaryPayload.model_validate(json.loads(response))
-+        # selfhost (omi-lab BIZ-111): the repair below un-escapes every \" and so broke valid JSON whose text quotes
++        # selfhost: the repair below un-escapes every \" and so broke valid JSON whose text quotes
 +        # something ("Expecting ',' delimiter"), leaving the 30-character fallback summary. Parse as-is first.
 +        try:
 +            payload = json.loads(response)
@@ -4422,7 +4422,7 @@ index 19ae842d5c..266fdb18fb 100644
  # `httpcore.ReadTimeout` -> `Error executing app: Request timed out.` A new call site for one of
  # these features now inherits the deadline instead of having to remember it.
 -FOREGROUND_REQUEST_TIMEOUT_SECONDS = 60.0
-+# selfhost: OMI_LLM_FOREGROUND_TIMEOUT_SECONDS raises it for a slower local model (omi-lab BIZ-55); default unchanged.
++# selfhost: OMI_LLM_FOREGROUND_TIMEOUT_SECONDS raises it for a slower local model; default unchanged.
 +FOREGROUND_REQUEST_TIMEOUT_SECONDS = float(os.getenv('OMI_LLM_FOREGROUND_TIMEOUT_SECONDS', '') or 60.0)
  _FOREGROUND_TIMEOUT_FEATURES = frozenset(
      {
@@ -4436,7 +4436,7 @@ index 310649de28..091e12a15c 100644
      base_url = f'{get_llm_gateway_base_url()}/v1'
      request_timeout = options.get('request_timeout', gateway_transport_timeout())
 +    # selfhost: OMI_LLM_MIN_REQUEST_TIMEOUT_SECONDS lifts every caller's deadline to at least this, for a slower local
-+    # model (omi-lab BIZ-65; v3 hard-codes 30 s); unset = Omi's behavior.
++    # model (selfhost selfhost; v3 hard-codes 30 s); unset = Omi's behavior.
 +    floor = float(os.getenv('OMI_LLM_MIN_REQUEST_TIMEOUT_SECONDS', '') or 0)
 +    if floor and isinstance(request_timeout, (int, float)) and request_timeout < floor:
 +        request_timeout = floor
@@ -4449,7 +4449,7 @@ index 0000000000..466c59e79a
 --- /dev/null
 +++ b/backend/utils/maps_provider.py
 @@ -0,0 +1,30 @@
-+"""Selfhost seam: where Maps geocoding and static-map renders go (omi-lab, BIZ-84).
++"""Selfhost seam: where Maps geocoding and static-map renders go (selfhost, selfhost).
 +
 +Upstream calls https://maps.googleapis.com with GOOGLE_MAPS_API_KEY from
 +``utils/conversations/location.py`` and ``utils/static_map.py``. Setting
@@ -4488,7 +4488,7 @@ index 4b44fed1e8..ec80c88e64 100644
  
  
 +def _default_observation_planner():
-+    """selfhost (omi-lab BIZ-98): per-item settlement behind OMI_OBSERVATION_INTAKE_PER_ITEM; Omi's planner otherwise."""
++    """selfhost: per-item settlement behind OMI_OBSERVATION_INTAKE_PER_ITEM; Omi's planner otherwise."""
 +    from utils.memory import selfhost_observation_intake
 +
 +    if selfhost_observation_intake.enabled():
@@ -4523,12 +4523,12 @@ index 0000000000..cffc71b112
 --- /dev/null
 +++ b/backend/utils/memory/selfhost_observation_intake.py
 @@ -0,0 +1,125 @@
-+"""selfhost (omi-lab BIZ-98): settle observation intake per item instead of failing the batch.
++"""selfhost: settle observation intake per item instead of failing the batch.
 +
 +Omi's observation intake asks the model for one decision per pending memory and fails the whole batch when any
 +decision does not parse (OutputParserException) or breaks the promotion rule (``observation_intake_unsafe_promotion``,
 +e.g. ``promote`` at confidence ``medium``). Every item then stays pending and maintenance replays the same batch.
-+On local-active the stack log (to 19 Nov) shows 138 such failed runs (109 ValueError, 29 OutputParserException) and
++On a local LLM the stack log (to 19 Nov) shows 138 such failed runs (109 ValueError, 29 OutputParserException) and
 +no item ever promoted.
 +
 +With ``OMI_OBSERVATION_INTAKE_PER_ITEM=true`` this planner wraps Omi's own ``plan_observation_intake`` (same prompt,
@@ -4670,7 +4670,7 @@ index 5a3519a5b4..d0e83bc59f 100644
 -MAX_SPEAKER_DOWNLOADS = 32
 -MAX_SPEAKER_BYTES = 64 * 1024 * 1024
 -MAX_SPEAKER_READ_SECONDS = 30.0
-+# selfhost (omi-lab BIZ-110): SELFHOST_SPEAKER_READ_* raise these read caps on a self-hosted stack, where the
++# selfhost: SELFHOST_SPEAKER_READ_* raise these read caps on a self-hosted stack, where the
 +# audio is on local disk. Raw PCM is 32 kB/s, so 64 MiB proves ~35 min of a longer conversation. Unset = upstream.
 +MAX_SPEAKER_DOWNLOADS = int(os.getenv('SELFHOST_SPEAKER_READ_MAX_DOWNLOADS', '32'))
 +MAX_SPEAKER_BYTES = int(os.getenv('SELFHOST_SPEAKER_READ_MAX_BYTES', str(64 * 1024 * 1024)))
@@ -4694,7 +4694,7 @@ index 5a3519a5b4..d0e83bc59f 100644
                      deadline=self.deadline,
                  )
 +                listed = storage.list_audio_chunks(self.uid, self.conversation_id, **list_kwargs)
-+                # selfhost (BIZ-98): v3 conversations keep their audio under the recording they alias.
++                # selfhost: v3 conversations keep their audio under the recording they alias.
 +                if v3_alias_audio_chunks.enabled():
 +                    known = {chunk['path'] for chunk in listed}
 +                    listed = list(listed) + [
@@ -4723,7 +4723,7 @@ index ff867c79b7..4916bcc9f3 100644
  class LocalBlob:
      def __init__(self, bucket: 'LocalBucket', name: str, generation: int | None = None):
          self.bucket = bucket
-+        # selfhost (omi-lab BIZ-104): GCS object names may start with '/'; voice-message transcription stores its
++        # selfhost: GCS object names may start with '/'; voice-message transcription stores its
 +        # temp WAV under its absolute /tmp path (utils/chat.py _prepare_voice_message_url). Opt-in: that name maps to
 +        # the same key without the leading slashes, so upload, signed URL and delete agree. '..' is still refused.
 +        if os.environ.get('OMI_LOCAL_STORAGE_ABSOLUTE_NAMES', '').lower() in ('1', 'true') and name.startswith('/'):
@@ -4735,7 +4735,7 @@ index ff867c79b7..4916bcc9f3 100644
      def size(self) -> int | None:
          return self.path.stat().st_size if self.path.is_file() else None
  
-+    # selfhost (omi-lab BIZ-101): GCS Blob.updated, the object's last-write time, which playback's failed-merge
++    # selfhost: GCS Blob.updated, the object's last-write time, which playback's failed-merge
 +    # retry reads (storage.get_playback_failure_retry_epoch); without it /v1/sync/audio/<id>/urls raised a 500.
 +    @property
 +    def updated(self) -> datetime.datetime | None:
@@ -4750,7 +4750,7 @@ index ff867c79b7..4916bcc9f3 100644
          client: Any = self.bucket.client
          return client._http.create(self, size, content_type, if_generation_match)
  
-+    # selfhost (omi-lab BIZ-69): file-object transfer and compose, as the GCS client offers them.
++    # selfhost: file-object transfer and compose, as the GCS client offers them.
 +    def upload_from_file(self, file_obj, *_args, content_type: str | None = None, **kwargs) -> None:
 +        self.upload_from_string(file_obj.read(), content_type, **kwargs)
 +
@@ -4775,7 +4775,7 @@ index ff867c79b7..4916bcc9f3 100644
          if 'w' in mode:
              self.path.parent.mkdir(parents=True, exist_ok=True)
 +            # selfhost: GCS stores blob.metadata with the upload; keep it for streamed writes too (live audio chunk
-+            # spans live there; without them speaker resolution refuses the manifest). omi-lab BIZ-65.
++            # spans live there; without them speaker resolution refuses the manifest). selfhost selfhost.
 +            return _PatchOnClose(self.path.open(mode), self)
          elif not self.exists():
              raise NotFound(f'Local storage blob not found: {self.bucket.name}/{self.name}')
@@ -4785,7 +4785,7 @@ index ff867c79b7..4916bcc9f3 100644
  
  
 +class _PatchOnClose:
-+    """A write handle that persists the blob's metadata once the media is closed (selfhost, omi-lab BIZ-65)."""
++    """A write handle that persists the blob's metadata once the media is closed (selfhost, selfhost selfhost)."""
 +
 +    def __init__(self, handle, blob):
 +        self._handle = handle
@@ -4819,7 +4819,7 @@ index ff867c79b7..4916bcc9f3 100644
  
 -    def copy_blob(self, blob: LocalBlob, destination_bucket: 'LocalBucket', new_name: str) -> LocalBlob:
 +    def get_blob(self, name: str, *_args, **_kwargs) -> LocalBlob | None:
-+        """GCS ``Bucket.get_blob``: the blob with its properties loaded, or None (selfhost, omi-lab BIZ-69)."""
++        """GCS ``Bucket.get_blob``: the blob with its properties loaded, or None (selfhost, selfhost selfhost)."""
 +        blob = self.blob(name)
 +        if not blob.exists():
 +            return None
@@ -4829,7 +4829,7 @@ index ff867c79b7..4916bcc9f3 100644
 +    def copy_blob(
 +        self, blob: LocalBlob, destination_bucket: 'LocalBucket', new_name: str, *_args, **kwargs
 +    ) -> LocalBlob:
-+        # selfhost (omi-lab BIZ-69): GCS copies the object's metadata with its bytes and honours
++        # selfhost: GCS copies the object's metadata with its bytes and honours
 +        # if_generation_match (0 = create only); the sync bridge and conversation merge rely on both.
 +        source = blob if isinstance(blob, LocalBlob) else self.blob(blob.name)
 +        if not source.exists():
@@ -4851,7 +4851,7 @@ index 0000000000..9ef87e8b2b
 --- /dev/null
 +++ b/backend/utils/other/local_storage_phone_links.py
 @@ -0,0 +1,109 @@
-+"""selfhost (BIZ-97): phone-facing links to the local storage adapter.
++"""selfhost: phone-facing links to the local storage adapter.
 +
 +The local storage adapter builds every file link from ``OMI_LOCAL_STORAGE_BASE_URL`` (e.g.
 +``http://127.0.0.1:28000/_local/storage``). Internal callers (the sync pipeline handing audio links to the
@@ -4971,7 +4971,7 @@ index 8daa8e4808..33c1e06655 100644
 +def _account_storage_purge_skipped() -> bool:
 +    """Local/offline stages skip the account-deletion storage purge (upstream default).
 +
-+    selfhost (BIZ-90): ``OMI_LOCAL_ACCOUNT_STORAGE_PURGE=true`` runs it on the
++    selfhost: ``OMI_LOCAL_ACCOUNT_STORAGE_PURGE=true`` runs it on the
 +    filesystem adapter, so a deleted account's files leave the self-hosted disk.
 +    """
 +    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
@@ -4985,7 +4985,7 @@ index 8daa8e4808..33c1e06655 100644
 +
 +
 +def _prune_local_owner_folders(bucket: Any, prefix: str) -> None:
-+    """selfhost (BIZ-90): drop the empty folders a purged owner prefix leaves on the filesystem adapter.
++    """selfhost: drop the empty folders a purged owner prefix leaves on the filesystem adapter.
 +
 +    GCS has no folders; on disk they would keep the deleted uid. Only the account purge calls this, so a
 +    concurrent write elsewhere never loses its freshly made folder.
@@ -5022,7 +5022,7 @@ index 8daa8e4808..33c1e06655 100644
          (chat_files_bucket, (f'{uid}/',)),
      ]
 +    if _local_account_storage_purge_enabled():
-+        # selfhost (BIZ-90): screen frames ({uid}/{conversation}/...) are otherwise deleted only per conversation;
++        # selfhost: screen frames ({uid}/{conversation}/...) are otherwise deleted only per conversation;
 +        # frame requests are purged again by their own module, here so their empty folders are pruned too.
 +        configured.append((configured_screen_frames_bucket(), (f'{uid}/',)))
 +        for env_name in ('BUCKET_FRAME_REQUESTS', 'BUCKET_FRAME_REQUESTS_TEMPORARY'):
@@ -5064,7 +5064,7 @@ index 0000000000..e615e1226f
 --- /dev/null
 +++ b/backend/utils/other/v3_alias_audio_chunks.py
 @@ -0,0 +1,94 @@
-+"""selfhost (BIZ-98): speaker readers follow a v3 conversation's recording audio aliases.
++"""selfhost: speaker readers follow a v3 conversation's recording audio aliases.
 +
 +A v3 derived conversation stores no audio under its own id. Its ``audio_files``
 +are aliases (``recording_id`` + ``recording_file_id``) to the raw recording,
@@ -5123,7 +5123,7 @@ index 0000000000..e615e1226f
 +        try:
 +            recording_id, _original, _recording = _resolve(uid, conversation, audio_file)
 +        except HTTPException:
-+            # selfhost (BIZ-111): the alias may name a superseded version of the recording's file (its id moved to
++            # selfhost: the alias may name a superseded version of the recording's file (its id moved to
 +            # the current file's legacy_ids as the recording grew). Follow it to the current file; the listing below
 +            # stays limited to this alias's own chunk_timestamps, so the manifest and the listing still pair.
 +            current = _current_alias(uid, audio_file)
@@ -5206,7 +5206,7 @@ index d6100950ac..2a59476d6f 100644
  def window_language(requested: str | None, resolved: str) -> str:
 -    return normalized_stt_language(requested if resolved == 'multi' else resolved)
 +    language = normalized_stt_language(requested if resolved == 'multi' else resolved)
-+    # selfhost (omi-lab BIZ-108): a live session asking for 'multi'/'auto' has no window pool, so it fell through to the
++    # selfhost: a live session asking for 'multi'/'auto' has no window pool, so it fell through to the
 +    # cloud vendors. SELFHOST_WINDOW_AUTO_LANGUAGE names the pool that serves it (the v3 pool auto-detects its languages).
 +    if language in ('multi', 'auto'):
 +        return normalized_stt_language(os.getenv('SELFHOST_WINDOW_AUTO_LANGUAGE', '')) or language
@@ -5233,7 +5233,7 @@ index 7c0c5c5561..4450951b92 100644
  
                      def new_window():
                          window_raw = connect_window(callback, sample_rate, language=window_lang)
-+                        window_raw.keyterms = keywords  # selfhost (BIZ-81)
++                        window_raw.keyterms = keywords  # selfhost
                          if self.no_text_rescue.enabled:
                              window_raw.allow_no_text_rescue = self.no_text_rescue.allow_window_rescue
                              window_raw.progress_deadline_enabled = True
@@ -5245,7 +5245,7 @@ index 321efa9e76..b565f8bd95 100644
  from config.parakeet_ja import window_endpoint
  from utils.stt.window_replicas import QueueTimeout, can_route_replicas, post_window, window_replicas
  from utils.stt import window_replicas as replica_http
-+from utils.stt import selfhost_keyterms  # selfhost (BIZ-81)
++from utils.stt import selfhost_keyterms  # selfhost
  from utils.http_client import get_stt_client, get_stt_semaphore
  from utils.executors import run_blocking, db_executor
  from utils.stt.live_metrics import (
@@ -5271,7 +5271,7 @@ index 321efa9e76..b565f8bd95 100644
          self._shape_url: str | None = None
          self.progress_deadline_enabled = False
          self.allow_no_text_rescue: Callable[[], bool] = lambda: True
-+        self.keyterms: list[str] = []  # selfhost (BIZ-81): set by live_session; sent only if PARAKEET_KEYTERMS_ENABLED
++        self.keyterms: list[str] = []  # selfhost: set by live_session; sent only if PARAKEET_KEYTERMS_ENABLED
          self._first_text_deadline = _positive_float_env(
              'PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS', FIRST_TEXT_DEADLINE_SECONDS
          )
@@ -5322,7 +5322,7 @@ index 9f256aa1a3..19fc97ebf9 100644
  from math import ceil
  from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union, cast
  
-+from utils.stt import selfhost_keyterms  # selfhost (BIZ-81)
++from utils.stt import selfhost_keyterms  # selfhost
  import httpx
  import numpy as np
  from deepgram import DeepgramClient
@@ -5330,7 +5330,7 @@ index 9f256aa1a3..19fc97ebf9 100644
      from config.prerecorded_language import requires_multilingual
  
      base_lang = normalized_stt_language(language.strip() if isinstance(language, str) else None)
-+    # selfhost (omi-lab BIZ-111): an undetermined language (the sync path passes 'multi' whenever the language gate is
++    # selfhost: an undetermined language (the sync path passes 'multi' whenever the language gate is
 +    # busy or below its floor) went to Modulate, which has no key here, so the audio was never transcribed.
 +    # SELFHOST_PRERECORDED_AUTO_LANGUAGE names the language that serves it on Parakeet; unset keeps upstream behaviour.
 +    if base_lang in {'', 'und', 'multi', 'unknown', 'auto'}:
@@ -5344,7 +5344,7 @@ index 9f256aa1a3..19fc97ebf9 100644
      channels: int = 1,
      language: Optional[str] = None,
      return_language: bool = False,
-+    keywords: Optional[Sequence[str]] = None,  # selfhost (BIZ-81): sent only if PARAKEET_KEYTERMS_ENABLED
++    keywords: Optional[Sequence[str]] = None,  # selfhost: sent only if PARAKEET_KEYTERMS_ENABLED
  ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
      from config.live_stt_gpu_fleet import gpu_fleet_off
  
@@ -5353,7 +5353,7 @@ index 9f256aa1a3..19fc97ebf9 100644
              data = {}
  
 -        with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT)) as client:
-+        keyterm_headers = selfhost_keyterms.headers(keywords)  # selfhost (BIZ-81)
++        keyterm_headers = selfhost_keyterms.headers(keywords)  # selfhost
 +        with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT), headers=keyterm_headers) as client:
              with observe_parakeet_request('v2' if use_v2 else 'v1'):
                  record_vendor_payload('parakeet', 'v2' if use_v2 else 'v1', len(audio_bytes))
@@ -5379,7 +5379,7 @@ index 9f256aa1a3..19fc97ebf9 100644
      return_language: bool = False,
      diarize: bool = True,
      language: Optional[str] = None,
-+    keywords: Optional[Sequence[str]] = None,  # selfhost (BIZ-81)
++    keywords: Optional[Sequence[str]] = None,  # selfhost
  ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
      logger.info(f'parakeet_prerecorded url_len={len(audio_url)} {speakers_count} {attempts}')
      try:
@@ -5412,7 +5412,7 @@ index 9f256aa1a3..19fc97ebf9 100644
              return_language=return_language,
              diarize=diarize,
              language=language,
-+            keywords=keywords,  # selfhost (BIZ-81)
++            keywords=keywords,  # selfhost
          )
  
      def transcribe_bytes(
@@ -5420,7 +5420,7 @@ index 9f256aa1a3..19fc97ebf9 100644
              channels=channels,
              language=language,
              return_language=return_language,
-+            keywords=keywords,  # selfhost (BIZ-81)
++            keywords=keywords,  # selfhost
          )
  
  
@@ -5430,12 +5430,12 @@ index 0000000000..c58145706b
 --- /dev/null
 +++ b/backend/utils/stt/selfhost_keyterms.py
 @@ -0,0 +1,39 @@
-+"""selfhost (BIZ-81): send the user's custom vocabulary to Parakeet.
++"""selfhost: send the user's custom vocabulary to Parakeet.
 +
 +Upstream gives the vocabulary (the app's custom vocabulary + Omi's learned spellings, `utils.dream_vocabulary.keyterms`)
 +to Soniox and Deepgram only; the Parakeet window lane and the Parakeet recorded lane drop it, and Omi's Parakeet service
 +has no parameter for it. On the self-hosted stack the Parakeet service's inference is parakeet-mlx with a word booster
-+(omi-lab `speech/mlx_asr.py`), reached through a wrapper that reads this header.
++(selfhost `speech/mlx_asr.py`), reached through a wrapper that reads this header.
 +
 +Off unless PARAKEET_KEYTERMS_ENABLED=true: then every Parakeet POST that has terms carries them in one header, as a
 +URL-quoted JSON list (headers are latin-1; terms may not be). Bounded like Omi's own list: 100 terms of <= 50 chars.
@@ -5531,7 +5531,7 @@ index 59737036f3..a84820b34b 100644
      get_client: Callable[[], Any],
      get_semaphore: Callable[[], Any],
      attempt: PostAttempt | None = None,
-+    extra_headers: dict[str, str] | None = None,  # selfhost (BIZ-81): custom vocabulary header
++    extra_headers: dict[str, str] | None = None,  # selfhost: custom vocabulary header
  ) -> httpx.Response:
      """One HTTP attempt; semaphore time consumes the same advertised budget."""
      attempt = attempt if attempt is not None else PostAttempt()
@@ -5559,7 +5559,7 @@ index 353e9f7af1..5b9b32bfd0 100644
                  # Near-exact text, duration, and time are enough to drop that one line;
                  # broader clock-offset matches still require the batch gate.
                  single_match_slop_seconds=2 if plan_target and result['sync_live_target'] else 0,
-+                # selfhost (BIZ-77): the safety-WAL energy cut already moved this audio onto the live clock, so the
++                # selfhost: the safety-WAL energy cut already moved this audio onto the live clock, so the
 +                # fuzzy matcher needs no anchor lines to find the offset (only one overlaps at the boundary).
 +                estimated_offset_seconds=0.0 if fleet_live_dedupe and safety_wal_clock_aligned else None,
              )
@@ -5607,7 +5607,7 @@ index eec0f222ae..0047a719e6 100644
          set_byok_uid(uid if get_byok_keys() else None)
          segmented_paths = set()
          safety_coverage_paths = set()
-+        # selfhost (BIZ-77): directories of energy-cut WAL slices; their names are already on the live clock.
++        # selfhost: directories of energy-cut WAL slices; their names are already on the live clock.
 +        safety_aligned_dirs: set[str] = set()
          coverage_suppressed_all = False
          wav_paths = []
@@ -5661,7 +5661,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +
 +
 +def _inner_edge(edge: float, direction: int, envelope: np.ndarray | None) -> float:
-+    """Coverage edge moved MARGIN into the covered side, or (selfhost BIZ-77) to the quietest bin within the margin."""
++    """Coverage edge moved MARGIN into the covered side, or (selfhost: ) to the quietest bin within the margin."""
 +    if envelope is None:
 +        return edge + direction * MARGIN
 +    lo, hi = sorted((edge + direction * QUIET_MIN, edge + direction * MARGIN))
@@ -5684,7 +5684,7 @@ index dec64fa83b..ca60ebfc1b 100644
 -    """WAL-relative uncovered intervals, eroding coverage to keep boundary speech."""
 +    """WAL-relative uncovered intervals, eroding coverage to keep boundary speech.
 +
-+    selfhost (BIZ-77): with proven_end (edge tiles on), a coverage edge that is the WAL file's own first bin or its last
++    selfhost: with proven_end (edge tiles on), a coverage edge that is the WAL file's own first bin or its last
 +    whole bin is not eroded: no unproven audio of this file lies beyond it, so the margin would only re-admit speech
 +    live already stored. With envelope, an inner edge is placed at the quietest 100 ms bin of its margin (at least
 +    QUIET_MIN seconds in from the proven edge) instead of a full MARGIN in, so the retained boundary ends between words
@@ -5712,7 +5712,7 @@ index dec64fa83b..ca60ebfc1b 100644
  
 -def _materialize(path: str, intervals: list[tuple[float, float]], offset: float) -> list[str]:
 +def _materialize(path: str, intervals: list[tuple[float, float]], offset: float | list[float]) -> list[str]:
-+    # selfhost (BIZ-77, SYNC_SAFETY_WAL_TILE_CLOCK): one offset per kept interval when tiles carry their own clock.
++    # selfhost (SYNC_SAFETY_WAL_TILE_CLOCK): one offset per kept interval when tiles carry their own clock.
 +    offsets = list(offset) if isinstance(offset, (list, tuple)) else [offset] * len(intervals)
      outputs = []
      directory = os.path.join(os.path.dirname(path), 'safety-coverage', uuid.uuid4().hex)
@@ -5738,7 +5738,7 @@ index dec64fa83b..ca60ebfc1b 100644
  class LiveCoverage:
      probes: list[tuple[float, np.ndarray]] = field(default_factory=list)
      offset: float | None = None
-+    # selfhost (BIZ-77, tile clock): the job's files {path: (start, duration)} and the clocks full tiles proved in them.
++    # selfhost (tile clock): the job's files {path: (start, duration)} and the clocks full tiles proved in them.
 +    job_files: dict[str, tuple[float, float]] = field(default_factory=dict)
 +    clocks: list[float] | None = None
 +    stretches: dict[str, tuple[float, np.ndarray, float, tuple[int, ...]]] = field(default_factory=dict)
@@ -5753,7 +5753,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +    raw_live = safety_wal_raw_live_enabled()
 +    chunks = storage.list_audio_chunks(uid, row['id'], timeout=5, max_count=10000, include_raw=raw_live)
 +    if raw_live:
-+        # selfhost (BIZ-77): committed raw live windows exist ~60 s before their projected batch; the same span
++        # selfhost: committed raw live windows exist ~60 s before their projected batch; the same span
 +        # listed twice is probed once.
 +        seen, unique = set(), []
 +        for chunk in chunks:
@@ -5772,7 +5772,7 @@ index dec64fa83b..ca60ebfc1b 100644
          attempts += 1
          pcm = storage.download_audio_chunk_pcm(uid, chunk['path'], RATE)
 +        if pcm and raw_live and span and ('raw_offset_samples' in chunk or 'raw_source_start' in chunk):
-+            # selfhost (BIZ-77): a listed raw window is a slice of its raw pack, and the download returns the whole pack
++            # selfhost: a listed raw window is a slice of its raw pack, and the download returns the whole pack
 +            # (every window of the session). Placed at the window's start, the same audio then sits in several probes,
 +            # so no tile is unique and the cut finds no clock. Select the window the way playback does.
 +            try:
@@ -5794,7 +5794,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +def interval_envelopes_match(wal: np.ndarray, live: np.ndarray, soft: Collection[int] = (), min_bins: int = 60) -> bool:
 +    """Every bin must agree; a correlation of the opening cannot hide a dropout.
 +
-+    selfhost (BIZ-77): `soft` bins (where a joined WAL file begins inside a stretch, see wal_stretches) skip only the
++    selfhost: `soft` bins (where a joined WAL file begins inside a stretch, see wal_stretches) skip only the
 +    per-bin 20% test: each file was decoded with a fresh Opus decoder, so its first bin differs from the live stream's
 +    (measured: 970 vs 1381, 2633 vs 3694). The silence test and the correlation still use every bin.
 +    """
@@ -5817,7 +5817,7 @@ index dec64fa83b..ca60ebfc1b 100644
  
 -def matched_coverage(wal: np.ndarray, start: float, offset: float, snapshot: LiveCoverage) -> list[tuple[float, float]]:
 +def safety_wal_raw_live_enabled() -> bool:
-+    """selfhost (BIZ-77): probe committed raw live windows too, not only projected chunks."""
++    """selfhost: probe committed raw live windows too, not only projected chunks."""
 +    return os.getenv('SYNC_SAFETY_WAL_RAW_LIVE', 'false').strip().lower() in {'1', 'true', 'on', 'yes', 'enabled'}
 +
 +
@@ -5845,7 +5845,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +def tile_clock_coverage(
 +    wal: np.ndarray, start: float, snapshot: LiveCoverage, soft: Collection[int] = ()
 +) -> list[tuple[float, float, float]]:
-+    """selfhost (BIZ-77, SYNC_SAFETY_WAL_TILE_CLOCK): every six-second tile finds its own clock.
++    """selfhost (SYNC_SAFETY_WAL_TILE_CLOCK): every six-second tile finds its own clock.
 +
 +    Returns WAL-relative (first, last, offset) seconds for each tile proven against stored live audio.
 +
@@ -5942,7 +5942,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +
 +
 +def handoff_clock(snapshot: LiveCoverage, start: float) -> float | None:
-+    """selfhost (BIZ-77): the clock on which a file starting at `start` (its name) would continue the previous file.
++    """selfhost: the clock on which a file starting at `start` (its name) would continue the previous file.
 +
 +    The app's pieces are consecutive frames; a piece stamped late by a Bluetooth gap inside it still begins where the
 +    previous piece ended. The previous file's last full tile gives that end's clock. This is only a candidate: short
@@ -5963,7 +5963,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +def short_tiles_at_known_clocks(
 +    wal: np.ndarray, start: float, snapshot: LiveCoverage, clocks: list[float], proven: list[tuple[float, float, float]]
 +) -> list[tuple[float, float, float]]:
-+    """selfhost (BIZ-77): two-second tiles for audio no full tile could prove, tested only at clocks a full tile proved.
++    """selfhost: two-second tiles for audio no full tile could prove, tested only at clocks a full tile proved.
 +
 +    The app's name puts each WAL piece's end on the true clock, so the frames after a Bluetooth jump inside a piece share
 +    the clock of the job's other pieces; when they are shorter than a six-second tile (pendant: the stream resumed for a
@@ -6011,7 +6011,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +def s1_protected_paths(source_frame_maps, s1_inputs) -> set:
 +    """WAL files S1 frame coverage owns, so the energy cut leaves them alone.
 +
-+    selfhost (BIZ-77, SYNC_SAFETY_WAL_CUT_S1_UNTRIMMED): only files S1 actually trimmed. A mapped file S1 returned
++    selfhost (SYNC_SAFETY_WAL_CUT_S1_UNTRIMMED): only files S1 actually trimmed. A mapped file S1 returned
 +    untouched (its live evidence proved no frame of it) is still checked by the energy cut, which removes only audio
 +    whose envelope matches stored live audio bin for bin. Pendant run 19 Nov 15:52Z: live evidence was positioned, S1
 +    kept all 31.3 s, the cut was skipped (`s1_mapped`) and 13.7 s already stored live were appended again.
@@ -6023,7 +6023,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +
 +
 +def tile_starts(wal_bins: int, start: float, offset: float, snapshot: LiveCoverage, edges: bool) -> list[int]:
-+    """Six-second tile origins: the fixed grid, plus (selfhost BIZ-77, edges) one tile ending at the WAL's last whole
++    """Six-second tile origins: the fixed grid, plus (selfhost: edges) one tile ending at the WAL's last whole
 +    bin and tiles starting/ending at each stored live piece. Without them a WAL's tail shorter than a tile, and audio
 +    where live began or ended off the grid (e.g. after a Bluetooth gap), can never be proven, so it is re-transcribed
 +    beside live. Every tile still needs its own full envelope match."""
@@ -6066,7 +6066,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +def wal_stretches(
 +    bounds: dict[str, tuple[float, float]],
 +) -> dict[str, tuple[float, np.ndarray, float, tuple[int, ...]]]:
-+    """selfhost (BIZ-77): back-to-back WAL files of one upload as one stretch.
++    """selfhost: back-to-back WAL files of one upload as one stretch.
 +
 +    {path: (start, envelope, duration, bins where a joined file begins)}.
 +
@@ -6121,7 +6121,7 @@ index dec64fa83b..ca60ebfc1b 100644
      wal = _read_wal_envelope(path)
      if wal is None:
          return [path], 'unsupported_wav', 0.0, 0
-+    # selfhost (BIZ-77): with a stretch, tile and trim the joined back-to-back files, then keep this file's share.
++    # selfhost: with a stretch, tile and trim the joined back-to-back files, then keep this file's share.
 +    base, envelope, span, soft = stretch if stretch is not None else (start, wal, duration, ())
 +    if safety_wal_tile_clock_enabled():
 +        return _cut_with_tile_clock(path, start, duration, base, envelope, span, soft, snapshot)
@@ -6148,7 +6148,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +            if min(last, shift + duration) > max(first, shift)
 +        ]
 +    if not intervals and safety_wal_edge_tiles_enabled() and coverage:
-+        # selfhost (BIZ-77): unproven edges are no longer eroded, so a WAL live fully covered can leave nothing. Keep
++        # selfhost: unproven edges are no longer eroded, so a WAL live fully covered can leave nothing. Keep
 +        # its last 100 ms rather than the whole file: this path still never suppresses all of a WAL.
 +        intervals = [(max(0.0, duration - HOP / RATE), duration)]
      # Boundary audio is always retained. This path cannot authorize suppress-all
@@ -6168,7 +6168,7 @@ index dec64fa83b..ca60ebfc1b 100644
 +    soft: Collection[int],
 +    snapshot: LiveCoverage,
 +) -> tuple[list[str], str, float, int]:
-+    """selfhost (BIZ-77): cut_live_coverage with a clock per tile (see tile_clock_coverage)."""
++    """selfhost: cut_live_coverage with a clock per tile (see tile_clock_coverage)."""
 +    tiles = tile_clock_coverage(envelope, base, snapshot, soft)
 +    clocks = list(job_clocks(snapshot)) if snapshot.job_files else sorted({round(t[2], 1) for t in tiles})
 +    handoff = handoff_clock(snapshot, base) if snapshot.job_files else None
@@ -6219,7 +6219,7 @@ index dec64fa83b..ca60ebfc1b 100644
      reasons, skipped, saved = set(), 0.0, 0
      enabled = sync_safety_wal_enabled()
 +    if enabled and target_id and any(path in protected_paths for path in wav_paths):
-+        # selfhost (BIZ-77): S1 frame coverage can only subtract what the live row proved. When the live envelope
++        # selfhost: S1 frame coverage can only subtract what the live row proved. When the live envelope
 +        # carries no source positions (no STT words, or committed runs overflowing the 4 KB envelope), S1 dropped
 +        # nothing, so the energy cut still runs; otherwise the whole safety WAL is re-transcribed beside live.
 +        try:

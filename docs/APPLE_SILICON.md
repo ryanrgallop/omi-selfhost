@@ -168,7 +168,7 @@ docker compose -f docker-compose.yml -f docker-compose.mlx.yml exec -T llm-shim 
   print('embedding_dims=', len(data['data'][0]['embedding']))"
 
 # 4. Run the full 6-test end-to-end verification suite against the running stack
-python3 scripts/verify-stack.py --base-url "http://127.0.0.1:${OMI_BACKEND_PORT:-8000}"
+COMPOSE_PROJECT_NAME=omi-selfhost python3 scripts/verify-stack.py --use-running
 ```
 
 ## macOS Docker Runtime Notes

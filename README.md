@@ -60,7 +60,7 @@ For service-by-service contracts, data flows, storage layout, and patch details,
 1. **Clone the repository and create `.env`:**
 
 ```bash
-git clone https://github.com/rrgallop/omi-selfhost.git
+git clone https://github.com/ryanrgallop/omi-selfhost.git
 cd omi-selfhost
 cp .env.example .env
 ```
@@ -230,6 +230,16 @@ When bumping a pinned upstream SHA:
 - **Port `8000` already in use:** Set `OMI_BACKEND_PORT=8010` in `.env` and update `OMI_LOCAL_STORAGE_PHONE_HOSTS` accordingly, or move co-located vLLM / oMLX servers to another port (such as `8800`).
 - **Docker build DNS failures on Colima:** Pass `--network=host` to manual `docker build` commands (`docker-compose.yml` and `scripts/build-android.sh` already set this).
 - **Android APK build OOM on `<8 GiB` Docker VMs:** `mobile/entrypoint.sh` automatically detects `<8 GiB` RAM, switches to single-worker mode, and splits Kotlin/Java/NDK compilation from R8 so `KotlinCompileDaemon` does not stay resident during R8. On macOS, allocate at least `6 GiB` to your Docker VM or run `.github/workflows/build-android.yml` on `ubuntu-latest`.
+
+## Status & Limitations
+
+`omi-selfhost` is an early v0.1 release verified end-to-end via automated container tests (`scripts/verify-stack.py` with a mock LLM and `scripts/restore-drill.sh`). Before deploying for daily use, note these current limits:
+
+- **Mobile client:** Android only (`mobile/`). iOS builds are not yet packaged.
+- **Notifications:** Firebase Cloud Messaging (FCM) is disabled by design; push notifications are not sent.
+- **Not included in v0.1:** Local maps/geocoding, Dream background agent sweeps, and the Omi desktop app.
+- **Local STT defaults:** The bundled `speech` container runs on CPU by default (`STT_MODEL=whisper-large-v3-turbo`); for real-time performance, use `STT_MODE=external` (e.g. Apple Silicon MLX via `docker-compose.mlx.yml`) or configure a smaller Whisper model on CPU hosts.
+- **Remote exposure:** Keep `omi-backend` bound to `127.0.0.1` behind a private network (such as WireGuard/Tailscale) until `/_local/storage` authentication and HTTPS reverse-proxy link rewriting are hardened in v0.2.
 
 ## License
 

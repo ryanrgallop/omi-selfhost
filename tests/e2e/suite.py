@@ -388,7 +388,7 @@ async def _run_proof_1_live_listen_async(ctx: SuiteContext) -> Dict[str, Any]:
         assert action_items_struct or tasks_list, f"No tasks/action_items created from live conversation: {structured}"
 
         # Verify grounded canonical memory extraction from the live conversation (L1 observation intake)
-        # AND verify /v3/memories write + read lifecycle (matching omi-lab proof.py).
+        # AND verify /v3/memories write + read lifecycle.
         maint_notes = _trigger_memory_maintenance(ctx.uid)
         ctx.log(f"memory maintenance after live listen: {maint_notes}")
 
