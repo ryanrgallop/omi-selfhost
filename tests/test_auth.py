@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import copy
 import os
+import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import httpx
@@ -143,6 +145,264 @@ def test_config_mode_resolution_and_fail_closed_secret():
 
     with pytest.raises(sa.AuthConfigError):
         sa.load_config({'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': 'too-short'})
+
+    # Placeholder secrets must be rejected fail-closed
+    with pytest.raises(sa.AuthConfigError):
+        sa.load_config({'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': 'change-me-to-a-long-random-jwt-signing-secret'})
+
+    with pytest.raises(sa.AuthConfigError):
+        sa.load_config({'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': 'CHANGE-ME-uppercase-placeholder-secret-12345'})
+
+    with pytest.raises(sa.AuthConfigError):
+        sa.validate_startup_config(
+            {
+                'OMI_AUTH_MODE': 'native',
+                'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET,
+                'ENCRYPTION_SECRET': 'change-me-to-at-least-48-random-characters-for-encryption',
+            }
+        )
+
+    with pytest.raises(sa.AuthConfigError):
+        sa.validate_startup_config(
+            {
+                'OMI_AUTH_MODE': 'native',
+                'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET,
+                'ENCRYPTION_SECRET': 'too-short',
+            }
+        )
+
+    valid_cfg = sa.validate_startup_config(
+        {
+            'OMI_AUTH_MODE': 'native',
+            'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET,
+            'ENCRYPTION_SECRET': 'test-encryption-secret-for-ci-only-not-for-production',
+        }
+    )
+    assert valid_cfg.enabled is True
+
+
+def test_boot_fails_fast_with_placeholder_secrets():
+    _import_selfhost_auth()
+    if not os.path.isfile('/app/main.py'):
+        pytest.skip('/app/main.py only exists inside the omi-backend image')
+
+    base_env = {
+        'PATH': os.environ.get('PATH', '/opt/venv/bin:/usr/local/bin:/usr/bin:/bin'),
+        'PYTHONPATH': '/app',
+        'OMI_AUTH_MODE': 'native',
+        'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET,
+        'ENCRYPTION_SECRET': 'test-encryption-secret-for-ci-only-not-for-production',
+        'FIRESTORE_EMULATOR_HOST': '127.0.0.1:6565',
+        'GOOGLE_CLOUD_PROJECT': 'omi-selfhost-unit',
+    }
+
+    bad_jwt_env = {**base_env, 'OMI_AUTH_JWT_SECRET': 'change-me-to-a-long-random-jwt-signing-secret'}
+    proc_jwt = subprocess.run(
+        [sys.executable, '-c', 'import main'],
+        cwd='/app',
+        env=bad_jwt_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_jwt.returncode != 0
+    assert 'OMI_AUTH_JWT_SECRET' in (proc_jwt.stderr + proc_jwt.stdout)
+
+    bad_enc_env = {**base_env, 'ENCRYPTION_SECRET': 'change-me-to-at-least-48-random-characters-for-encryption'}
+    proc_enc_mod = subprocess.run(
+        [sys.executable, '-c', 'import utils.encryption'],
+        cwd='/app',
+        env=bad_enc_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_enc_mod.returncode != 0
+    assert 'ENCRYPTION_SECRET' in (proc_enc_mod.stderr + proc_enc_mod.stdout)
+
+    proc_main_enc = subprocess.run(
+        [sys.executable, '-c', 'import main'],
+        cwd='/app',
+        env=bad_enc_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_main_enc.returncode != 0
+    assert 'ENCRYPTION_SECRET' in (proc_main_enc.stderr + proc_main_enc.stdout)
+
+
+def test_sliding_window_rate_limiting_memory_and_redis():
+    sa = _import_selfhost_auth()
+    sa.reset_in_memory_rate_limits()
+
+    rl_env = _native_env(
+        OMI_AUTH_RATE_LIMIT_ENABLED='true',
+        OMI_AUTH_RATE_LIMIT_WINDOW_SECONDS='10',
+        OMI_AUTH_RATE_LIMIT_LOGIN_MAX='5',
+        OMI_AUTH_RATE_LIMIT_LOGIN_EMAIL_MAX='3',
+        OMI_AUTH_RATE_LIMIT_REGISTER_MAX='2',
+    )
+
+    # In-memory sliding window enforces per-email limit and expires oldest entries smoothly.
+    sa.enforce_login_rate_limit('10.0.0.1', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=10_000)
+    sa.enforce_login_rate_limit('10.0.0.2', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=12_000)
+    sa.enforce_login_rate_limit('10.0.0.3', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=15_000)
+
+    with pytest.raises(sa.RateLimitExceededError) as exc_email:
+        sa.enforce_login_rate_limit('10.0.0.4', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=16_000)
+    assert exc_email.value.status_code == 429
+    assert exc_email.value.retry_after == 4
+
+    # At t=20_001 the 10_000 entry has slid out of the 10s window, allowing 1 more attempt.
+    sa.enforce_login_rate_limit('10.0.0.4', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=20_001)
+    with pytest.raises(sa.RateLimitExceededError):
+        sa.enforce_login_rate_limit('10.0.0.5', 'victim@example.com', environ=rl_env, redis_client=None, now_ms=20_500)
+
+    # Registration IP limit
+    sa.enforce_register_rate_limit('10.0.0.99', environ=rl_env, redis_client=None, now_ms=10_000)
+    sa.enforce_register_rate_limit('10.0.0.99', environ=rl_env, redis_client=None, now_ms=11_000)
+    with pytest.raises(sa.RateLimitExceededError) as exc_reg:
+        sa.enforce_register_rate_limit('10.0.0.99', environ=rl_env, redis_client=None, now_ms=12_000)
+    assert exc_reg.value.status_code == 429
+    assert exc_reg.value.retry_after == 8
+
+    # Broken Redis client triggers clean in-memory fallback instead of crashing
+    class _BrokenRedis:
+        def eval(self, *args, **kwargs):
+            raise ConnectionError('redis unreachable')
+
+    sa.enforce_register_rate_limit('10.0.0.88', environ=rl_env, redis_client=_BrokenRedis(), now_ms=10_000)
+    sa.enforce_register_rate_limit('10.0.0.88', environ=rl_env, redis_client=_BrokenRedis(), now_ms=11_000)
+    with pytest.raises(sa.RateLimitExceededError):
+        sa.enforce_register_rate_limit('10.0.0.88', environ=rl_env, redis_client=_BrokenRedis(), now_ms=12_000)
+
+    # Redis eval response [0, count, retry_after] surfaces 429 + Retry-After
+    class _BlockingRedis:
+        def __init__(self):
+            self.calls = []
+
+        def eval(self, script, numkeys, key, now_ms, window_ms, limit, member):
+            self.calls.append((key, int(now_ms), int(window_ms), int(limit)))
+            return [0, int(limit), 17]
+
+    blocking = _BlockingRedis()
+    with pytest.raises(sa.RateLimitExceededError) as exc_redis:
+        sa.enforce_register_rate_limit('10.0.0.77', environ=rl_env, redis_client=blocking, now_ms=50_000)
+    assert exc_redis.value.status_code == 429
+    assert exc_redis.value.retry_after == 17
+    assert blocking.calls and blocking.calls[0][0] == 'selfhost_auth:rl:register:ip:10.0.0.77'
+
+
+def test_change_password_and_operator_reset_revoke_existing_tokens():
+    sa = _import_selfhost_auth()
+    from firebase_admin import auth as firebase_auth
+
+    sa.reset_in_memory_rate_limits()
+    db = FakeFirestoreClient()
+    env = _native_env()
+
+    reg = sa.register_user('rotate@example.com', 'initial-pass-123', environ=env, firestore_client=db)
+    uid = reg['uid']
+    login1 = sa.login_user('rotate@example.com', 'initial-pass-123', environ=env, firestore_client=db)
+
+    # Wrong current password rejected; old tokens stay valid
+    with pytest.raises(sa.InvalidCredentialsError):
+        sa.change_password(uid, 'wrong-current-pass', 'new-password-456', environ=env, firestore_client=db)
+    assert sa.verify_access_token(reg['access_token'], environ=env, firestore_client=db) == uid
+
+    # Short new password rejected
+    with pytest.raises(sa.SelfhostAuthError):
+        sa.change_password(uid, 'initial-pass-123', 'short', environ=env, firestore_client=db)
+
+    # Valid password change revokes all prior access & refresh tokens and returns fresh working tokens
+    changed = sa.change_password(uid, 'initial-pass-123', 'new-password-456', environ=env, firestore_client=db)
+    assert changed['uid'] == uid
+
+    for old_access in (reg['access_token'], login1['access_token']):
+        with pytest.raises(firebase_auth.RevokedIdTokenError):
+            sa.verify_access_token(old_access, environ=env, firestore_client=db)
+
+    for old_refresh in (reg['refresh_token'], login1['refresh_token']):
+        with pytest.raises(sa.InvalidRefreshTokenError):
+            sa.refresh_session(old_refresh, environ=env, firestore_client=db)
+
+    with pytest.raises(sa.InvalidCredentialsError):
+        sa.login_user('rotate@example.com', 'initial-pass-123', environ=env, firestore_client=db)
+
+    assert sa.verify_access_token(changed['access_token'], environ=env, firestore_client=db) == uid
+    refreshed = sa.refresh_session(changed['refresh_token'], environ=env, firestore_client=db)
+    assert sa.verify_access_token(refreshed['access_token'], environ=env, firestore_client=db) == uid
+
+    # Operator reset revokes changed/refreshed tokens and clears email lockout
+    rl_env = _native_env(OMI_AUTH_RATE_LIMIT_LOGIN_EMAIL_MAX='1', OMI_AUTH_RATE_LIMIT_LOGIN_MAX='50')
+    sa.enforce_login_rate_limit('10.0.0.1', 'rotate@example.com', environ=rl_env, redis_client=None, now_ms=10_000)
+    with pytest.raises(sa.RateLimitExceededError):
+        sa.enforce_login_rate_limit('10.0.0.1', 'rotate@example.com', environ=rl_env, redis_client=None, now_ms=11_000)
+
+    rec = sa.reset_password_by_email(
+        'ROTATE@example.com',
+        'operator-recovered-789',
+        environ=rl_env,
+        firestore_client=db,
+        redis_client=None,
+    )
+    assert rec.uid == uid
+
+    with pytest.raises(firebase_auth.RevokedIdTokenError):
+        sa.verify_access_token(refreshed['access_token'], environ=env, firestore_client=db)
+    with pytest.raises(sa.InvalidRefreshTokenError):
+        sa.refresh_session(refreshed['refresh_token'], environ=env, firestore_client=db)
+    with pytest.raises(sa.InvalidCredentialsError):
+        sa.login_user('rotate@example.com', 'new-password-456', environ=env, firestore_client=db)
+
+    # Rate limit cleared by reset_password_by_email so user can log in immediately
+    sa.enforce_login_rate_limit('10.0.0.1', 'rotate@example.com', environ=rl_env, redis_client=None, now_ms=12_000)
+    recovered = sa.login_user('rotate@example.com', 'operator-recovered-789', environ=env, firestore_client=db)
+    assert recovered['uid'] == uid
+
+
+def test_init_env_script_presets_and_overwrite_guard(tmp_path):
+    repo_root = Path(__file__).resolve().parent.parent
+    init_env = repo_root / 'scripts' / 'init-env.sh'
+    if not init_env.is_file():
+        pytest.skip('scripts/init-env.sh is not present inside backend container')
+
+    out_env = tmp_path / '.env'
+    p1 = subprocess.run(
+        ['bash', str(init_env), '--provider', 'ollama', '--output', str(out_env)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p1.returncode == 0, p1.stderr
+    content_1 = out_env.read_text(encoding='utf-8')
+    assert 'change-me-' not in content_1
+    assert 'LLM_BASE_URL=http://host.docker.internal:11434/v1' in content_1
+    assert (out_env.stat().st_mode & 0o777) == 0o600
+
+    # Refuses to overwrite without --force
+    p2 = subprocess.run(
+        ['bash', str(init_env), '--provider', 'vllm', '--output', str(out_env)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p2.returncode != 0
+    assert out_env.read_text(encoding='utf-8') == content_1
+
+    # --force overwrites with the requested preset
+    p3 = subprocess.run(
+        ['bash', str(init_env), '--provider', 'mlx', '--force', '--output', str(out_env)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p3.returncode == 0, p3.stderr
+    content_3 = out_env.read_text(encoding='utf-8')
+    assert content_3 != content_1
+    assert 'MLX_LLM_BASE_URL=http://host.docker.internal:8800/v1' in content_3
+    assert 'change-me-' not in content_3
 
 
 def test_password_hashing_and_verification():
@@ -501,7 +761,15 @@ def test_selfhost_unlimited_allowances_and_ui_flags(monkeypatch):
     monkeypatch.setenv('OMI_SELFHOST_UNLIMITED', 'false')
     monkeypatch.setattr(app_review_config, 'get_review_config', lambda _platform: {})
     assert app_review_config.should_hide_subscription_ui(uid, 'android', '1.0.0') is False
-    assert sub_utils.resolve_transcription_allowance(uid, source='android', subscription=None).reason != 'selfhost_unlimited'
+    assert (
+        sub_utils.resolve_transcription_allowance(
+            uid,
+            source='android',
+            subscription=None,
+            byok_active=False,
+        ).reason
+        != 'selfhost_unlimited'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -802,3 +1070,96 @@ def test_integration_single_user_mode():
             '/v1/auth/account',
             headers={'Authorization': f'Bearer {r_new_owner.json()["access_token"]}'},
         ).status_code == 200
+
+
+@pytest.mark.integration
+def test_integration_change_password_revokes_old_tokens():
+    url = _require_integration_url()
+    email = f'change-pw-{int(time.time() * 1000)}@example.com'
+    pw1 = 'initial-password-1234'
+    pw2 = 'rotated-password-5678'
+
+    with httpx.Client(base_url=url, timeout=20.0) as client:
+        r_reg = client.post('/v1/auth/register', json={'email': email, 'password': pw1, 'name': 'PW User'})
+        assert r_reg.status_code == 201, r_reg.text
+        access_1 = r_reg.json()['access_token']
+        refresh_1 = r_reg.json()['refresh_token']
+
+        # Unauthenticated and wrong-current-password calls fail closed
+        assert (
+            client.post('/v1/auth/change-password', json={'current_password': pw1, 'new_password': pw2}).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                '/v1/auth/change-password',
+                headers={'Authorization': f'Bearer {access_1}'},
+                json={'current_password': 'wrong-current-password', 'new_password': pw2},
+            ).status_code
+            == 401
+        )
+
+        # Rotate password
+        r_chg = client.post(
+            '/v1/auth/change-password',
+            headers={'Authorization': f'Bearer {access_1}'},
+            json={'current_password': pw1, 'new_password': pw2},
+        )
+        assert r_chg.status_code == 200, r_chg.text
+        assert 'no-store' in (r_chg.headers.get('Cache-Control') or '').lower()
+        chg_data = r_chg.json()
+        access_2 = chg_data['access_token']
+        refresh_2 = chg_data['refresh_token']
+
+        # Old access token, old refresh token, and old password all fail immediately
+        assert client.get('/v1/auth/me', headers={'Authorization': f'Bearer {access_1}'}).status_code == 401
+        assert client.get('/v1/users/profile', headers={'Authorization': f'Bearer {access_1}'}).status_code == 401
+        assert client.post('/v1/auth/refresh', json={'refresh_token': refresh_1}).status_code == 401
+        assert client.post('/v1/auth/login', json={'email': email, 'password': pw1}).status_code == 401
+
+        # New tokens and new password work
+        assert client.get('/v1/auth/me', headers={'Authorization': f'Bearer {access_2}'}).status_code == 200
+        r_ref = client.post('/v1/auth/refresh', json={'refresh_token': refresh_2})
+        assert r_ref.status_code == 200, r_ref.text
+        r_login = client.post('/v1/auth/login', json={'email': email, 'password': pw2})
+        assert r_login.status_code == 200, r_login.text
+        assert client.delete('/v1/auth/account', headers={'Authorization': f'Bearer {r_login.json()["access_token"]}'}).status_code == 200
+
+
+@pytest.mark.integration
+def test_integration_bruteforce_login_and_register_rate_limit():
+    url = _require_integration_url()
+    ts = int(time.time() * 1000)
+    email = f'bruteforce-{ts}@example.com'
+
+    with httpx.Client(base_url=url, timeout=20.0) as client:
+        r_reg = client.post('/v1/auth/register', json={'email': email, 'password': 'strong-password-1234'})
+        assert r_reg.status_code == 201, r_reg.text
+        access_token = r_reg.json()['access_token']
+
+        login_429 = None
+        for _ in range(25):
+            r_bad = client.post('/v1/auth/login', json={'email': email, 'password': 'wrong-password-attempt'})
+            if r_bad.status_code == 429:
+                login_429 = r_bad
+                break
+            assert r_bad.status_code == 401, f'Unexpected login status: {r_bad.status_code} {r_bad.text}'
+        assert login_429 is not None, 'Expected brute-force login attempts to hit 429 rate limit'
+        retry_after_login = int(login_429.headers['Retry-After'])
+        assert retry_after_login >= 1
+
+        reg_429 = None
+        for idx in range(20):
+            r_spam = client.post(
+                '/v1/auth/register',
+                json={'email': f'spam-{ts}-{idx}@example.com', 'password': 'strong-password-1234'},
+            )
+            if r_spam.status_code == 429:
+                reg_429 = r_spam
+                break
+            assert r_spam.status_code == 201, f'Unexpected register status: {r_spam.status_code} {r_spam.text}'
+        assert reg_429 is not None, 'Expected repeated register attempts to hit 429 rate limit'
+        retry_after_reg = int(reg_429.headers['Retry-After'])
+        assert retry_after_reg >= 1
+
+        assert client.delete('/v1/auth/account', headers={'Authorization': f'Bearer {access_token}'}).status_code == 200

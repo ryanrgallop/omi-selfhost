@@ -91,6 +91,40 @@ export COMPOSE_PROJECT_NAME="$PROJECT"
 export OMI_BACKEND_PORT="$BACKEND_PORT"
 export OMI_PUBLIC_URL="http://localhost:${BACKEND_PORT}"
 
+eval "$(
+  python3 - "$ROOT_DIR/.env" <<'PY'
+import os, secrets, shlex, sys
+from pathlib import Path
+
+dotenv = {}
+env_path = Path(sys.argv[1])
+if env_path.is_file():
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        dotenv[k.strip()] = v.strip().strip('"').strip("'")
+
+for key, nbytes in (
+    ("OMI_ENCRYPTION_SECRET", 32),
+    ("OMI_AUTH_JWT_SECRET", 32),
+    ("POSTGRES_PASSWORD", 24),
+    ("TYPESENSE_API_KEY", 24),
+):
+    val = (os.environ.get(key) or dotenv.get(key) or "").strip()
+    low = val.lower()
+    needs_gen = (
+        not val
+        or low.startswith(("change-me", "changeme"))
+        or (key in ("OMI_ENCRYPTION_SECRET", "OMI_AUTH_JWT_SECRET") and len(val) < 32)
+    )
+    if needs_gen:
+        val = secrets.token_hex(nbytes)
+    print(f"export {key}={shlex.quote(val)}")
+PY
+)"
+
 MAIN_COMPOSE="$ROOT_DIR/docker-compose.yml"
 MOCK_COMPOSE="$ROOT_DIR/tests/e2e/docker-compose.mock-llm.yml"
 
@@ -534,7 +568,7 @@ run_in_stack() {
     --network "$network" \
     --volumes-from "${sched_cid}:ro" \
     -e PINECONE_INDEX_NAME="${PINECONE_INDEX_NAME:-omi-local}" \
-    -e TYPESENSE_API_KEY="${TYPESENSE_API_KEY:-change-me-typesense-key}" \
+    -e TYPESENSE_API_KEY="$TYPESENSE_API_KEY" \
     -e FIRESTORE_EMULATOR_HOST=kor:6565 \
     -e FIREBASE_PROJECT_ID=demo-omi-selfhost \
     -e GOOGLE_CLOUD_PROJECT=demo-omi-selfhost \
@@ -551,11 +585,12 @@ run_in_stack() {
     -e OMI_LLM_GATEWAY_FEATURE_MODE=gateway \
     -e OMI_ENV_STAGE=local \
     -e OMI_AUTH_MODE=native \
+    -e OMI_AUTH_JWT_SECRET="$OMI_AUTH_JWT_SECRET" \
     -e OMI_HARNESS_STATE_ROOT=/data/omi-state \
     -e OMI_LOCAL_STORAGE_ROOT=/data/omi-state/storage \
     -e OMI_LOCAL_STORAGE_BASE_URL=http://omi-backend:8080/_local/storage \
     -e OMI_LOCAL_STORAGE_ABSOLUTE_NAMES=true \
-    -e ENCRYPTION_SECRET="${OMI_ENCRYPTION_SECRET:-change-me-to-at-least-48-random-characters-for-encryption}" \
+    -e ENCRYPTION_SECRET="$OMI_ENCRYPTION_SECRET" \
     -e MEMORY_ENABLED=on \
     omi-selfhost-runtime:local \
     python3 /tmp/drill_helper.py "$@")"

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -158,6 +159,47 @@ def _wait_host_health(port: int, timeout_s: float = 30.0) -> Dict[str, object]:
     raise RuntimeError(f"Host backend health check failed at {url}: {last_err}")
 
 
+def _is_missing_or_placeholder(key: str, value: str) -> bool:
+    stripped = value.strip()
+    if not stripped:
+        return True
+    lowered = stripped.lower()
+    if lowered.startswith(("change-me", "changeme")):
+        return True
+    if key in ("OMI_ENCRYPTION_SECRET", "OMI_AUTH_JWT_SECRET") and len(stripped) < 32:
+        return True
+    return False
+
+
+def _read_dotenv(path: Path) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k:
+            values[k] = v
+    return values
+
+
+def _ensure_ephemeral_secrets(compose_env: Dict[str, str]) -> None:
+    dotenv_vals = _read_dotenv(REPO_ROOT / ".env")
+    for key, nbytes in (
+        ("OMI_ENCRYPTION_SECRET", 32),
+        ("OMI_AUTH_JWT_SECRET", 32),
+        ("POSTGRES_PASSWORD", 24),
+        ("TYPESENSE_API_KEY", 24),
+    ):
+        effective = compose_env.get(key) or dotenv_vals.get(key) or ""
+        if _is_missing_or_placeholder(key, effective):
+            compose_env[key] = secrets.token_hex(nbytes)
+
+
 def _detect_running_project(requested_project: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
     candidates: List[str] = []
     if requested_project:
@@ -215,6 +257,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not project:
             project = f"omi-verify-{uuid.uuid4().hex[:6]}"
         compose_env["COMPOSE_PROJECT_NAME"] = project
+        _ensure_ephemeral_secrets(compose_env)
         if args.llm_mode in ("auto", "mock"):
             compose_files.append(MOCK_LLM_COMPOSE)
         if "OMI_BACKEND_PORT" not in compose_env or not compose_env["OMI_BACKEND_PORT"].strip():
