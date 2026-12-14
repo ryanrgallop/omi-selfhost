@@ -1,0 +1,54 @@
+# Apple Silicon (macOS Metal) host-bridge Compose overlay.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.mlx.yml up -d
+#
+# Bridges containerized Omi services to native macOS Metal servers via
+# host.docker.internal:
+#   - llm-shim   -> host LLM + embeddings (Ollama, oMLX, LM Studio, mlx_lm)
+#   - speech     -> host MLX STT (voxtral-asr, mlx_asr / parakeet-mlx, mlx-audio)
+#                   while keeping live-first queueing, WeSpeaker diarization,
+#                   and Whisper-base LID in Docker
+#   - tts-kokoro -> bundled ARM64 Kokoro ONNX by default, or optional host
+#                   MLX Kokoro when MLX_TTS_MODE=external (or TTS_MODE=external)
+#
+# See docs/APPLE_SILICON.md for host server setup, ports, and verification.
+
+services:
+  llm-shim:
+    environment:
+      LLM_BASE_URL: ${MLX_LLM_BASE_URL:-${LLM_BASE_URL:-http://host.docker.internal:11434/v1}}
+      LLM_API_KEY: ${MLX_LLM_API_KEY:-${LLM_API_KEY:-local}}
+      LLM_MODEL: ${MLX_LLM_MODEL:-${LLM_MODEL:-qwen3:32b}}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+      EMBED_BASE_URL: ${MLX_EMBED_BASE_URL:-${EMBED_BASE_URL:-${MLX_LLM_BASE_URL:-${LLM_BASE_URL:-http://host.docker.internal:11434/v1}}}}
+      EMBED_API_KEY: ${MLX_EMBED_API_KEY:-${EMBED_API_KEY:-${MLX_LLM_API_KEY:-${LLM_API_KEY:-local}}}}
+      EMBED_MODEL: ${MLX_EMBED_MODEL:-${EMBED_MODEL:-nomic-embed-text}}
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+    extra_hosts: !override
+      - "host.docker.internal:${HOST_GATEWAY_IP:-host-gateway}"
+
+  speech:
+    environment:
+      STT_MODE: ${MLX_STT_MODE:-external}
+      STT_EXTERNAL_URL: ${MLX_STT_URL:-${STT_EXTERNAL_URL:-http://host.docker.internal:19081}}
+      STT_EXTERNAL_API_KEY: ${MLX_STT_API_KEY:-${STT_EXTERNAL_API_KEY:-}}
+      STT_EXTERNAL_TIMEOUT_SECONDS: ${STT_EXTERNAL_TIMEOUT_SECONDS:-120}
+      STT_MODEL: ${MLX_STT_MODEL:-mlx-community/parakeet-tdt-0.6b-v3}
+      SPEECH_MAX_CONCURRENCY: ${MLX_SPEECH_MAX_CONCURRENCY:-${SPEECH_MAX_CONCURRENCY:-2}}
+      LID_ENABLED: ${LID_ENABLED:-true}
+      LID_EXTERNAL_URL: ${MLX_LID_URL:-${LID_EXTERNAL_URL:-}}
+      EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-true}
+      SPEAKER_EMBEDDING_EXTERNAL_URL: ${MLX_EMBEDDING_URL:-${SPEAKER_EMBEDDING_EXTERNAL_URL:-}}
+    extra_hosts: !override
+      - "host.docker.internal:${HOST_GATEWAY_IP:-host-gateway}"
+
+  tts-kokoro:
+    environment:
+      TTS_MODE: ${MLX_TTS_MODE:-${TTS_MODE:-local}}
+      TTS_EXTERNAL_URL: ${MLX_TTS_URL:-${TTS_EXTERNAL_URL:-http://host.docker.internal:8081/v1/audio/speech}}
+      TTS_EXTERNAL_API_KEY: ${MLX_TTS_API_KEY:-${TTS_EXTERNAL_API_KEY:-}}
+      TTS_EXTERNAL_MODEL: ${MLX_TTS_MODEL:-${TTS_EXTERNAL_MODEL:-kokoro}}
+      TTS_EXTERNAL_VOICE_MIX_SEP: ${TTS_EXTERNAL_VOICE_MIX_SEP:-,}
+    extra_hosts: !override
+      - "host.docker.internal:${HOST_GATEWAY_IP:-host-gateway}"
