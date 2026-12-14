@@ -1,0 +1,34 @@
+# Example Caddyfile for omi-selfhost behind automatic HTTPS.
+#
+# Usage:
+#   1. Replace omi.example.com with your domain (A/AAAA record pointing at this host).
+#   2. Set OMI_PUBLIC_URL=https://omi.example.com in your .env file.
+#   3. Keep OMI_BACKEND_BIND_HOST=127.0.0.1 and OMI_BACKEND_PORT=8000 (the defaults).
+#   4. Copy to /etc/caddy/Caddyfile (or run `caddy run --config deploy/Caddyfile`).
+
+omi.example.com {
+    # Allow large offline audio sync uploads (e.g. multi-hour SD card or ring dumps).
+    request_body {
+        max_size 256MB
+    }
+
+    # Caddy forwards WebSocket upgrades (/v4/listen, /v2/listen) and sets
+    # X-Forwarded-Proto, X-Forwarded-Host, and X-Forwarded-For automatically.
+    reverse_proxy 127.0.0.1:8000 {
+        # Disable response buffering so SSE streaming (Ask Omi chat, TTS) flushes immediately.
+        flush_interval -1
+
+        transport http {
+            # Long-running sync / finalization / LLM requests.
+            read_timeout 600s
+            write_timeout 600s
+            dial_timeout 10s
+        }
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+    }
+}

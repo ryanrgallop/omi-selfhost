@@ -1,0 +1,608 @@
+diff --git a/backend/main.py b/backend/main.py
+index c94172df..1d8a4389 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -110,8 +110,14 @@ app = FastAPI()
+ _local_storage_root = local_storage_root_from_env()
+ if _local_storage_root is not None:
+     _local_storage_root.mkdir(parents=True, exist_ok=True)
+-    app.mount('/_local/storage', StaticFiles(directory=_local_storage_root), name='local-storage')
+-    # selfhost: innermost, so it sees uncompressed JSON; opt-in via OMI_LOCAL_STORAGE_PHONE_HOSTS.
++    from utils.other.local_storage_auth import AuthenticatedLocalStorage
++
++    app.mount(
++        '/_local/storage',
++        AuthenticatedLocalStorage(StaticFiles(directory=_local_storage_root)),
++        name='local-storage',
++    )
++    # selfhost: innermost, so it sees uncompressed JSON; opt-in via OMI_LOCAL_STORAGE_PHONE_HOSTS / OMI_PUBLIC_URL.
+     from utils.other.local_storage_phone_links import install_phone_links
+ 
+     install_phone_links(app)
+diff --git a/backend/utils/other/local_storage.py b/backend/utils/other/local_storage.py
+index 0f1552c1..a9a66f53 100644
+--- a/backend/utils/other/local_storage.py
++++ b/backend/utils/other/local_storage.py
+@@ -207,13 +207,19 @@ class LocalBlob:
+             raise NotFound(f'Local storage blob not found: {self.bucket.name}/{self.name}')
+         return self.path.open(mode)
+ 
+-    def generate_signed_url(self, *_args, **_kwargs) -> str:
++    def generate_signed_url(self, *args, **kwargs) -> str:
+         base_url = os.environ.get(LOCAL_STORAGE_BASE_URL_ENV, '').strip().rstrip('/')
+         if not base_url:
+             raise RuntimeError(f'{LOCAL_STORAGE_BASE_URL_ENV} is required for local storage URLs')
+         bucket = quote(self.bucket.name, safe='')
+         name = quote(self.name, safe='/')
+-        return f'{base_url}/{bucket}/{name}'
++        url = f'{base_url}/{bucket}/{name}'
++        from utils.other.local_storage_auth import sign_local_storage_url
++
++        expiration = kwargs.get('expiration')
++        if expiration is None and args and isinstance(args[0], (datetime.timedelta, datetime.datetime, int, float)):
++            expiration = args[0]
++        return sign_local_storage_url(url, f'{self.bucket.name}/{self.name}', expiration=expiration)
+ 
+     def make_public(self, *_args, **_kwargs) -> None:
+         return None
+diff --git a/backend/utils/other/local_storage_auth.py b/backend/utils/other/local_storage_auth.py
+new file mode 100644
+index 00000000..93e05515
+--- /dev/null
++++ b/backend/utils/other/local_storage_auth.py
+@@ -0,0 +1,358 @@
++"""Authentication and HMAC URL signing for ``/_local/storage``."""
++
++from __future__ import annotations
++
++import base64
++import datetime
++import hashlib
++import hmac
++import json
++import os
++from pathlib import PurePosixPath
++import time
++from typing import Any, Awaitable, Callable, Mapping, MutableMapping
++from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
++
++import anyio
++
++LOCAL_STORAGE_AUTH_ENV = 'OMI_LOCAL_STORAGE_AUTH'
++LOCAL_STORAGE_SIGNING_SECRET_ENV = 'OMI_LOCAL_STORAGE_SIGNING_SECRET'
++LOCAL_STORAGE_URL_TTL_ENV = 'OMI_LOCAL_STORAGE_URL_TTL_SECONDS'
++DEFAULT_URL_TTL_SECONDS = 3600
++
++_SIGNING_PURPOSE = b'omi-local-storage-url-v1'
++_EXP_PARAM = 'exp'
++_SIG_PARAM = 'sig'
++
++_DIRECT_OWNER_BUCKETS_ENV = (
++    ('BUCKET_SPEECH_PROFILES', 'speech-profiles'),
++    ('BUCKET_MEMORIES_RECORDINGS', 'memories-recordings'),
++    ('BUCKET_CHAT_FILES', 'chat-files'),
++    ('BUCKET_SCREEN_FRAMES', 'screen-frames'),
++)
++
++_PRIVATE_CLOUD_SYNC_PREFIXES = frozenset(
++    {
++        'chunks',
++        'audio',
++        'merged',
++        'playback',
++        'diagnostics',
++        'raw-mobile-batch',
++        'raw-live',
++        'audio-outbox',
++        'raw-sync',
++        'record-wal',
++    }
++)
++_AUDIO_DERIVED_PREFIXES = frozenset({'merged', 'playback', 'syncing', 'chunks', 'audio'})
++_CANONICAL_AUDIO_PREFIXES = frozenset({'source', 'packs', 'index'})
++
++Scope = MutableMapping[str, Any]
++Message = MutableMapping[str, Any]
++Receive = Callable[[], Awaitable[Message]]
++Send = Callable[[Message], Awaitable[None]]
++ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
++
++
++def _parse_bool(raw: str | None) -> bool | None:
++    if raw is None or not raw.strip():
++        return None
++    value = raw.strip().lower()
++    if value in {'1', 'true', 'yes', 'on'}:
++        return True
++    if value in {'0', 'false', 'no', 'off'}:
++        return False
++    return None
++
++
++def local_storage_auth_enabled(environ: Mapping[str, str] | None = None) -> bool:
++    source = os.environ if environ is None else environ
++    explicit = _parse_bool(source.get(LOCAL_STORAGE_AUTH_ENV))
++    if explicit is not None:
++        return explicit
++    if (source.get(LOCAL_STORAGE_SIGNING_SECRET_ENV) or '').strip():
++        return True
++    if (source.get('OMI_AUTH_JWT_SECRET') or '').strip():
++        return True
++    return (source.get('OMI_AUTH_MODE') or '').strip().lower() == 'native'
++
++
++def signing_key_from_env(environ: Mapping[str, str] | None = None) -> bytes | None:
++    source = os.environ if environ is None else environ
++    raw = (
++        (source.get(LOCAL_STORAGE_SIGNING_SECRET_ENV) or '').strip()
++        or (source.get('OMI_AUTH_JWT_SECRET') or '').strip()
++    )
++    if not raw:
++        return None
++    return hmac.new(raw.encode('utf-8'), _SIGNING_PURPOSE, hashlib.sha256).digest()
++
++
++def default_url_ttl_seconds(environ: Mapping[str, str] | None = None) -> int:
++    source = os.environ if environ is None else environ
++    raw = (source.get(LOCAL_STORAGE_URL_TTL_ENV) or '').strip()
++    if not raw:
++        return DEFAULT_URL_TTL_SECONDS
++    try:
++        parsed = int(raw)
++    except ValueError:
++        return DEFAULT_URL_TTL_SECONDS
++    return max(1, parsed)
++
++
++def normalize_storage_rel_path(rel_path: str) -> str | None:
++    if not rel_path or '\x00' in rel_path or '\\' in rel_path:
++        return None
++    stripped = rel_path.lstrip('/')
++    if not stripped or stripped.startswith('/') or '//' in stripped:
++        return None
++    parts = stripped.split('/')
++    if len(parts) < 2:
++        return None
++    for part in parts:
++        if not part or part in {'.', '..'} or part.startswith('.'):
++            return None
++    return PurePosixPath(*parts).as_posix()
++
++
++def compute_signature(rel_path: str, exp: int, key: bytes) -> str:
++    payload = f'{rel_path}\n{int(exp)}'.encode('utf-8')
++    digest = hmac.new(key, payload, hashlib.sha256).digest()
++    return base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
++
++
++def _resolve_expiration(expiration: Any, *, now: int, environ: Mapping[str, str] | None = None) -> int:
++    if expiration is None:
++        return now + default_url_ttl_seconds(environ)
++    if isinstance(expiration, datetime.timedelta):
++        return now + int(expiration.total_seconds())
++    if isinstance(expiration, datetime.datetime):
++        return int(expiration.timestamp())
++    if isinstance(expiration, (int, float)):
++        if expiration > 1_000_000_000:
++            return int(expiration)
++        return now + int(expiration)
++    return now + default_url_ttl_seconds(environ)
++
++
++def sign_local_storage_url(
++    url: str,
++    rel_path: str,
++    *,
++    expiration: Any = None,
++    now: int | None = None,
++    environ: Mapping[str, str] | None = None,
++) -> str:
++    if not local_storage_auth_enabled(environ):
++        return url
++    normalized = normalize_storage_rel_path(rel_path)
++    if normalized is None:
++        raise ValueError(f'Unsafe local storage path: {rel_path!r}')
++    key = signing_key_from_env(environ)
++    if key is None:
++        raise RuntimeError(
++            f'{LOCAL_STORAGE_SIGNING_SECRET_ENV} or OMI_AUTH_JWT_SECRET is required when local storage auth is enabled'
++        )
++    now_ts = int(time.time()) if now is None else int(now)
++    exp = _resolve_expiration(expiration, now=now_ts, environ=environ)
++    sig = compute_signature(normalized, exp, key)
++
++    parsed = urlsplit(url)
++    query_items = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k not in {_EXP_PARAM, _SIG_PARAM}]
++    query_items.append((_EXP_PARAM, str(exp)))
++    query_items.append((_SIG_PARAM, sig))
++    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query_items), parsed.fragment))
++
++
++def verify_signature(
++    rel_path: str,
++    *,
++    exp_raw: str | None,
++    sig_raw: str | None,
++    now: int | None = None,
++    environ: Mapping[str, str] | None = None,
++) -> bool:
++    if not exp_raw or not sig_raw:
++        return False
++    normalized = normalize_storage_rel_path(rel_path)
++    if normalized is None:
++        return False
++    try:
++        exp = int(exp_raw)
++    except ValueError:
++        return False
++    now_ts = int(time.time()) if now is None else int(now)
++    if exp < now_ts:
++        return False
++    key = signing_key_from_env(environ)
++    if key is None:
++        return False
++    expected = compute_signature(normalized, exp, key)
++    return hmac.compare_digest(expected, sig_raw)
++
++
++def _configured_bucket(source: Mapping[str, str], env_name: str, default_name: str) -> set[str]:
++    names = {default_name} if default_name else set()
++    configured = (source.get(env_name) or '').strip()
++    if configured:
++        names.add(configured)
++    return names
++
++
++def owner_uid_for_rel_path(rel_path: str, environ: Mapping[str, str] | None = None) -> str | None:
++    normalized = normalize_storage_rel_path(rel_path)
++    if normalized is None:
++        return None
++    parts = normalized.split('/')
++    bucket, rest = parts[0], parts[1:]
++    source = os.environ if environ is None else environ
++
++    for env_name, default_name in _DIRECT_OWNER_BUCKETS_ENV:
++        if bucket in _configured_bucket(source, env_name, default_name):
++            return rest[0] if len(rest) >= 2 else None
++
++    if bucket in _configured_bucket(source, 'BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync'):
++        if len(rest) >= 3 and rest[0] in _PRIVATE_CLOUD_SYNC_PREFIXES:
++            return rest[1]
++        return None
++
++    if bucket in _configured_bucket(source, 'BUCKET_AUDIO_DERIVED', 'audio-derived'):
++        if len(rest) >= 3 and rest[0] in _AUDIO_DERIVED_PREFIXES:
++            return rest[1]
++        if len(rest) >= 2 and rest[0] not in _AUDIO_DERIVED_PREFIXES:
++            return rest[0]
++        return None
++
++    if bucket in _configured_bucket(source, 'BUCKET_TEMPORAL_SYNC_LOCAL', 'sync-temporal'):
++        if len(rest) >= 3 and rest[0] == 'syncing':
++            return rest[1]
++        return None
++
++    if bucket in _configured_bucket(source, 'BUCKET_CANONICAL_AUDIO', ''):
++        if len(rest) >= 3 and rest[0] in _CANONICAL_AUDIO_PREFIXES:
++            return rest[1]
++        return None
++
++    return None
++
++
++def _route_rel_path(scope: Scope) -> str:
++    path = str(scope.get('path') or '')
++    root_path = str(scope.get('root_path') or '')
++    if root_path and path.startswith(root_path):
++        if path == root_path:
++            return ''
++        if path[len(root_path)] == '/':
++            return path[len(root_path) :]
++    return path
++
++
++def _header(scope: Scope, name: bytes) -> str | None:
++    for key, value in scope.get('headers') or ():
++        if key.lower() == name:
++            return value.decode('latin-1')
++    return None
++
++
++def _verify_bearer_token(token: str) -> str | None:
++    try:
++        from utils import selfhost_auth
++    except ImportError:
++        selfhost_auth = None
++    if selfhost_auth is not None and selfhost_auth.is_enabled():
++        decoded = selfhost_auth.verify_id_token(token)
++    else:
++        from firebase_admin import auth as firebase_auth
++
++        decoded = firebase_auth.verify_id_token(token)
++    uid = decoded.get('uid') or decoded.get('sub') or decoded.get('user_id')
++    return str(uid) if uid else None
++
++
++async def _send_json_error(
++    send: Send,
++    status: int,
++    detail: str,
++    *,
++    www_authenticate: str | None = None,
++) -> None:
++    body = json.dumps({'detail': detail}).encode('utf-8')
++    headers: list[tuple[bytes, bytes]] = [
++        (b'content-type', b'application/json'),
++        (b'content-length', str(len(body)).encode('ascii')),
++        (b'cache-control', b'no-store'),
++    ]
++    if www_authenticate:
++        headers.append((b'www-authenticate', www_authenticate.encode('ascii')))
++    await send({'type': 'http.response.start', 'status': status, 'headers': headers})
++    await send({'type': 'http.response.body', 'body': body, 'more_body': False})
++
++
++class AuthenticatedLocalStorage:
++    """ASGI wrapper gating mounted ``/_local/storage`` files via HMAC URLs or owner Bearer JWT."""
++
++    def __init__(
++        self,
++        app: ASGIApp,
++        *,
++        token_verifier: Callable[[str], str | None] | None = None,
++    ):
++        self.app = app
++        self._token_verifier = token_verifier or _verify_bearer_token
++
++    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
++        if scope.get('type') != 'http':
++            await self.app(scope, receive, send)
++            return
++
++        method = str(scope.get('method') or 'GET').upper()
++        if method not in {'GET', 'HEAD'}:
++            await _send_json_error(send, 405, 'Method not allowed')
++            return
++
++        rel_path = normalize_storage_rel_path(_route_rel_path(scope))
++        if rel_path is None:
++            await _send_json_error(send, 403, 'Forbidden')
++            return
++
++        if not local_storage_auth_enabled():
++            await self.app(scope, receive, send)
++            return
++
++        query_bytes = scope.get('query_string') or b''
++        query_params = dict(parse_qsl(query_bytes.decode('latin-1'), keep_blank_values=True))
++        exp_raw = query_params.get(_EXP_PARAM)
++        sig_raw = query_params.get(_SIG_PARAM)
++
++        if exp_raw is not None or sig_raw is not None:
++            if verify_signature(rel_path, exp_raw=exp_raw, sig_raw=sig_raw):
++                await self.app(scope, receive, send)
++                return
++
++        auth_header = (_header(scope, b'authorization') or '').strip()
++        if auth_header.lower().startswith('bearer '):
++            token = auth_header[7:].strip()
++            if not token:
++                await _send_json_error(send, 401, 'Invalid authentication token', www_authenticate='Bearer')
++                return
++            try:
++                uid = await anyio.to_thread.run_sync(self._token_verifier, token)
++            except Exception:
++                await _send_json_error(send, 401, 'Invalid authentication token', www_authenticate='Bearer')
++                return
++            if not uid:
++                await _send_json_error(send, 401, 'Invalid authentication token', www_authenticate='Bearer')
++                return
++            owner_uid = owner_uid_for_rel_path(rel_path)
++            if owner_uid and hmac.compare_digest(uid, owner_uid):
++                await self.app(scope, receive, send)
++                return
++            await _send_json_error(send, 403, 'Forbidden')
++            return
++
++        if exp_raw is not None or sig_raw is not None:
++            await _send_json_error(send, 401, 'Invalid or expired storage signature', www_authenticate='Bearer')
++            return
++
++        await _send_json_error(send, 401, 'Authentication required', www_authenticate='Bearer')
+diff --git a/backend/utils/other/local_storage_phone_links.py b/backend/utils/other/local_storage_phone_links.py
+index 8ab97370..048113a4 100644
+--- a/backend/utils/other/local_storage_phone_links.py
++++ b/backend/utils/other/local_storage_phone_links.py
+@@ -1,22 +1,24 @@
+-"""selfhost: phone-facing links to the local storage adapter.
++"""selfhost: phone-facing and reverse-proxy links to the local storage adapter.
+ 
+ The local storage adapter builds every file link from ``OMI_LOCAL_STORAGE_BASE_URL`` (e.g.
+-``http://127.0.0.1:28000/_local/storage``). Internal callers (the sync pipeline handing audio links to the
+-speech services) need that loopback base, and some links are stored with it (app logos). A phone that reaches
+-the backend by another host name (a tailnet name, off the USB cable) would fetch those links from itself.
+-
+-This ASGI middleware rewrites the internal base to the request's own origin in buffered JSON responses, but
+-only when the request's ``Host`` is one of ``OMI_LOCAL_STORAGE_PHONE_HOSTS`` (comma-separated ``host[:port]``
+-values, exactly as the client sends them). Requests on any other host, streaming responses and WebSockets pass
+-through untouched. Unset, the middleware is not installed.
++``http://omi-backend:8080/_local/storage``). Internal callers (the sync pipeline handing audio links to the
++speech services) need that internal base, while clients reaching the backend via ``OMI_PUBLIC_URL`` or an
++allowlisted host in ``OMI_LOCAL_STORAGE_PHONE_HOSTS`` need an externally reachable origin.
++
++This ASGI middleware rewrites the internal base in buffered JSON responses without reflecting arbitrary
++untrusted ``Host`` headers. When ``X-Forwarded-Proto`` (or uvicorn ``--proxy-headers``) reports ``https``,
++rewritten links emit ``https://`` (using ``OMI_PUBLIC_URL`` when configured). Requests on unlisted hosts
++over plain HTTP, streaming responses, and WebSockets pass through untouched.
+ """
+ 
+ from __future__ import annotations
+ 
+ import os
+ from typing import Any, Awaitable, Callable, MutableMapping
++from urllib.parse import urlsplit
+ 
+ PHONE_HOSTS_ENV = 'OMI_LOCAL_STORAGE_PHONE_HOSTS'
++PUBLIC_URL_ENV = 'OMI_PUBLIC_URL'
+ _BASE_URL_ENV = 'OMI_LOCAL_STORAGE_BASE_URL'
+ _STORAGE_PATH = '/_local/storage'
+ 
+@@ -32,6 +34,44 @@ def phone_hosts_from_env() -> frozenset[str]:
+     return frozenset(h.strip().lower() for h in raw.split(',') if h.strip())
+ 
+ 
++def public_url_from_env() -> str | None:
++    raw = os.environ.get(PUBLIC_URL_ENV, '').strip()
++    return raw or None
++
++
++def _parse_public_url(raw: str | None) -> tuple[str, str, str, frozenset[str]] | None:
++    if not raw:
++        return None
++    parsed = urlsplit(raw.strip())
++    scheme = parsed.scheme.lower()
++    netloc = parsed.netloc.lower()
++    if scheme not in {'http', 'https'} or not netloc:
++        return None
++    path = parsed.path.rstrip('/')
++    aliases = {netloc}
++    if scheme == 'https':
++        if netloc.endswith(':443'):
++            aliases.add(netloc[:-4])
++        elif ':' not in netloc or (netloc.startswith('[') and netloc.endswith(']')):
++            aliases.add(f'{netloc}:443')
++    elif scheme == 'http':
++        if netloc.endswith(':80'):
++            aliases.add(netloc[:-3])
++        elif ':' not in netloc or (netloc.startswith('[') and netloc.endswith(']')):
++            aliases.add(f'{netloc}:80')
++    return scheme, netloc, path, frozenset(aliases)
++
++
++def _is_loopback_host(host: str) -> bool:
++    if not host:
++        return False
++    if host.startswith('['):
++        name = host.split(']', 1)[0] + ']'
++    else:
++        name = host.split(':', 1)[0]
++    return name in {'localhost', '127.0.0.1', '[::1]'}
++
++
+ def _header(scope: Scope, name: bytes) -> bytes | None:
+     for key, value in scope.get('headers') or ():
+         if key.lower() == name:
+@@ -39,6 +79,14 @@ def _header(scope: Scope, name: bytes) -> bytes | None:
+     return None
+ 
+ 
++def _forwarded_proto(scope: Scope) -> str | None:
++    raw = _header(scope, b'x-forwarded-proto')
++    if not raw:
++        return None
++    proto = raw.decode('latin-1').split(',', 1)[0].strip().lower()
++    return proto if proto in {'http', 'https'} else None
++
++
+ def _is_json(headers: list[tuple[bytes, bytes]]) -> bool:
+     content_type = b''
+     for key, value in headers:
+@@ -51,22 +99,72 @@ def _is_json(headers: list[tuple[bytes, bytes]]) -> bool:
+ 
+ 
+ class LocalStoragePhoneLinksMiddleware:
+-    def __init__(self, app: ASGIApp, *, internal_base: str, phone_hosts: frozenset[str]):
++    def __init__(
++        self,
++        app: ASGIApp,
++        *,
++        internal_base: str,
++        phone_hosts: frozenset[str] = frozenset(),
++        public_url: str | None = None,
++    ):
+         self.app = app
+         self.internal_base = internal_base.rstrip('/').encode()
+         self.phone_hosts = phone_hosts
++        parsed_public = _parse_public_url(public_url)
++        if parsed_public is not None:
++            self.public_scheme, self.public_host, self.public_path, self.public_host_aliases = parsed_public
++        else:
++            self.public_scheme = None
++            self.public_host = None
++            self.public_path = ''
++            self.public_host_aliases = frozenset()
++        self.effective_phone_hosts = self.phone_hosts | self.public_host_aliases
++
++    def _resolve_target_base(self, scope: Scope) -> bytes | None:
++        forwarded_proto = _forwarded_proto(scope)
++        scope_scheme = str(scope.get('scheme') or 'http').lower()
++        scheme = forwarded_proto or scope_scheme
++
++        raw_host = (_header(scope, b'host') or b'').decode('latin-1').strip().lower()
++        raw_xfh = (_header(scope, b'x-forwarded-host') or b'').decode('latin-1').split(',', 1)[0].strip().lower()
++
++        matched_host: str | None = None
++        if raw_xfh and raw_xfh in self.effective_phone_hosts:
++            matched_host = raw_xfh
++        elif raw_host and raw_host in self.effective_phone_hosts:
++            matched_host = raw_host
++
++        if self.public_host and matched_host in self.public_host_aliases:
++            effective_scheme = (
++                'https' if (scheme == 'https' or (forwarded_proto is None and self.public_scheme == 'https')) else scheme
++            )
++            return f'{effective_scheme}://{self.public_host}{self.public_path}{_STORAGE_PATH}'.encode()
++
++        if (
++            self.public_host
++            and scheme == 'https'
++            and (
++                matched_host is None
++                or (_is_loopback_host(matched_host) and not _is_loopback_host(self.public_host))
++            )
++        ):
++            return f'https://{self.public_host}{self.public_path}{_STORAGE_PATH}'.encode()
++
++        if matched_host is not None:
++            return f'{scheme}://{matched_host}{_STORAGE_PATH}'.encode()
++
++        return None
+ 
+     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+         if scope.get('type') != 'http':
+             await self.app(scope, receive, send)
+             return
+-        host = (_header(scope, b'host') or b'').decode('latin-1').strip().lower()
+-        if not host or host not in self.phone_hosts:
++
++        phone_base = self._resolve_target_base(scope)
++        if phone_base is None or phone_base == self.internal_base:
+             await self.app(scope, receive, send)
+             return
+ 
+-        scheme = scope.get('scheme') or 'http'
+-        phone_base = f'{scheme}://{host}{_STORAGE_PATH}'.encode()
+         start: Message | None = None
+         chunks: list[bytes] = []
+         passthrough = False
+@@ -99,11 +197,17 @@ class LocalStoragePhoneLinksMiddleware:
+ 
+ 
+ def install_phone_links(app: Any) -> bool:
+-    """Install the middleware when phone hosts and the local storage base are configured."""
++    """Install the middleware when phone hosts or OMI_PUBLIC_URL and the local storage base are configured."""
+ 
+     hosts = phone_hosts_from_env()
++    public_url = public_url_from_env()
+     base = os.environ.get(_BASE_URL_ENV, '').strip()
+-    if not hosts or not base:
++    if (not hosts and _parse_public_url(public_url) is None) or not base:
+         return False
+-    app.add_middleware(LocalStoragePhoneLinksMiddleware, internal_base=base, phone_hosts=hosts)
++    app.add_middleware(
++        LocalStoragePhoneLinksMiddleware,
++        internal_base=base,
++        phone_hosts=hosts,
++        public_url=public_url,
++    )
+     return True
