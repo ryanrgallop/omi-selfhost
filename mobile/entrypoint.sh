@@ -217,6 +217,7 @@ DART_DEFINES=(
 if [[ "$LOW_MEM" == "true" && "$MODE" != "debug" ]]; then
   echo "==> Pre-assembling Flutter AOT bundle outside Gradle JVM"
   MODE_CAP="$(tr '[:lower:]' '[:upper:]' <<< "${MODE:0:1}")${MODE:1}"
+  FLAVOR_CAP="$(tr '[:lower:]' '[:upper:]' <<< "${FLAVOR:0:1}")${FLAVOR:1}"
   INTERMEDIATE_DIR="/src/omi/app/build/app/intermediates/flutter/${FLAVOR}${MODE_CAP}"
   mkdir -p "$INTERMEDIATE_DIR"
   ENCODED_DEFINES="$(
@@ -263,13 +264,43 @@ PY
     "-dAndroidArchs=${ARCH_LIST}" \
     -dMinSdkVersion=29 \
     "${RULES[@]}"
-fi
 
-flutter build apk \
-  "--${MODE}" \
-  --flavor "$FLAVOR" \
-  --target-platform "$TARGET_PLATFORMS" \
-  "${DART_DEFINES[@]}"
+  echo "==> Generating Gradle wrapper config (--config-only)"
+  flutter build apk \
+    --config-only \
+    "--${MODE}" \
+    --flavor "$FLAVOR" \
+    --target-platform "$TARGET_PLATFORMS" \
+    "${DART_DEFINES[@]}"
+
+  GRADLE_ARGS=(
+    --no-daemon
+    "-Ptarget-platform=${TARGET_PLATFORMS}"
+    "-Ptarget=lib/main.dart"
+    "-Pbase-application-name=android.app.Application"
+    "-Pdart-defines=${ENCODED_DEFINES}"
+    "-Pdart-obfuscation=false"
+    "-Ptrack-widget-creation=true"
+    "-Ptree-shake-icons=true"
+  )
+
+  # Split Kotlin/Java/NDK compilation from R8 so KotlinCompileDaemon (~800 MiB) and
+  # Flutter CLI (~200 MiB) are not resident alongside R8 on <8 GiB hosts.
+  echo "==> Pass 1 (low-mem): compiling Kotlin/Java/native libs"
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:compile${FLAVOR_CAP}${MODE_CAP}JavaWithJavac" ":app:merge${FLAVOR_CAP}${MODE_CAP}NativeLibs")
+  for kpid in $(ps -eo pid=,args= | awk '/org\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon/ && !/awk/ {print $1}'); do
+    kill "$kpid" 2>/dev/null || true
+  done
+
+  echo "==> Pass 2 (low-mem): running R8 and packaging APK"
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" "assemble${FLAVOR_CAP}${MODE_CAP}")
+else
+  flutter build apk \
+    "--${MODE}" \
+    --flavor "$FLAVOR" \
+    --target-platform "$TARGET_PLATFORMS" \
+    "${DART_DEFINES[@]}"
+fi
 
 BUILT_APK="build/app/outputs/flutter-apk/app-${FLAVOR}-${MODE}.apk"
 if [[ ! -f "$BUILT_APK" ]]; then
