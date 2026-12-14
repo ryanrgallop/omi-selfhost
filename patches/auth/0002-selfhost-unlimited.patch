@@ -1,0 +1,284 @@
+diff --git a/backend/database/app_review_config.py b/backend/database/app_review_config.py
+index f4caae5ad0..28f68b0140 100644
+--- a/backend/database/app_review_config.py
++++ b/backend/database/app_review_config.py
+@@ -59,6 +59,11 @@ _SUPPORTED_PLATFORMS = {"ios", "android", "macos"}
+ 
+ def should_hide_subscription_ui(uid: object, platform: object, app_version: object) -> bool:
+     """True when subscription surfaces should be hidden for this caller."""
++    from utils import selfhost_auth
++
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return True
++
+     if not isinstance(platform, str):
+         return False
+     normalized = platform.strip().lower()
+diff --git a/backend/routers/users.py b/backend/routers/users.py
+index 8a46aea359..4788d1593a 100644
+--- a/backend/routers/users.py
++++ b/backend/routers/users.py
+@@ -69,7 +69,7 @@ from database.users import (
+     resolve_deletion_wipe_job_id,
+     set_user_transcription_preferences,
+ )
+-from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements
++from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements, selfhost_auth
+ from utils.observability.fallback import record_fallback
+ from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
+ from utils.sync.held_audio_summary import attach_subscription_held_audio
+@@ -1390,6 +1390,38 @@ def _user_subscription_response(
+     # these users aren't surprised by a disabled phone-call feature.
+     unlimited_phone_quota = PhoneCallQuota(has_access=True, is_paid=True)
+ 
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        unlimited_sub = Subscription(
++            plan=PlanType.unlimited,
++            status=SubscriptionStatus.active,
++            limits=PlanLimits(
++                transcription_seconds=None,
++                words_transcribed=None,
++                insights_gained=None,
++                chat_questions_per_month=None,
++                chat_cost_usd_per_month=None,
++            ),
++        )
++        already_read['subscription'] = unlimited_sub.model_copy()
++        return UserSubscriptionResponse(
++            subscription=unlimited_sub,
++            transcription_seconds_used=0,
++            transcription_seconds_limit=0,
++            words_transcribed_used=0,
++            words_transcribed_limit=0,
++            insights_gained_used=0,
++            insights_gained_limit=0,
++            available_plans=[],
++            show_subscription_ui=False,
++            trial_eligible=False,
++            chat_quota_used=0.0,
++            chat_quota_unit=ChatQuotaUnit.questions,
++            chat_quota_percent=0.0,
++            chat_quota_allowed=True,
++            chat_quota_reset_at=None,
++            phone_call_quota=unlimited_phone_quota,
++        )
++
+     byok_active = users_db.is_byok_active(uid)
+     already_read['byok_active'] = byok_active
+     if byok_active and request_has_llm_byok_key():
+@@ -1664,6 +1696,19 @@ def get_user_chat_usage_quota(
+ 
+     Used by the desktop app. Mobile uses the subscription endpoint instead.
+     """
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return ChatUsageQuota(
++            plan=get_plan_display_name(PlanType.unlimited),
++            plan_type=PlanType.unlimited.value,
++            unit=ChatQuotaUnit.questions,
++            used=0.0,
++            limit=None,
++            percent=0.0,
++            allowed=True,
++            reset_at=None,
++            is_overage_plan=False,
++        )
++
+     # Match enforce_desktop_chat_quota: only the provider actually used by
+     # desktop chat can exempt it. Other enrolled keys still use managed chat.
+     customer_client = get_customer_firestore_client()
+diff --git a/backend/utils/funded_processing.py b/backend/utils/funded_processing.py
+index ba3b598d45..abc2635a92 100644
+--- a/backend/utils/funded_processing.py
++++ b/backend/utils/funded_processing.py
+@@ -47,8 +47,12 @@ def backlog_consent(uid: str, period: str):
+ def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, firestore_client: Any = None):
+     # Admission callers short-circuit before loading database/provider dependencies.
+     from database.funded_usage_session import budget_session
++    from utils import selfhost_auth
+     from utils.transcription_allowance import TranscriptionAllowance
+ 
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return TranscriptionAllowance('managed', None, 'selfhost_unlimited', limit_seconds=None)
++
+     with budget_session(uid, firestore_client=firestore_client) as session:
+         try:
+             client_kwargs = {'firestore_client': firestore_client} if firestore_client is not None else {}
+@@ -107,8 +111,12 @@ def paid_owner(uid: str) -> bool:
+     the next decision. An unreadable entitlement fails closed: the audio stays held.
+     """
+     from database import users as users_db
++    from utils import selfhost_auth
+     from utils.subscription import is_paid_plan
+ 
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return True
++
+     try:
+         subscription = users_db.get_user_valid_subscription(uid, provision=False)
+     except Exception as exc:
+diff --git a/backend/utils/phone_calls.py b/backend/utils/phone_calls.py
+index ae1af8f539..f5793388d4 100644
+--- a/backend/utils/phone_calls.py
++++ b/backend/utils/phone_calls.py
+@@ -144,8 +144,13 @@ class QuotaSnapshot:
+ 
+ def get_quota_snapshot(uid: str) -> QuotaSnapshot:
+     """Resolve the user's plan + config + current usage into a snapshot."""
+-    subscription = users_db.get_user_valid_subscription(uid)
+-    plan = subscription.plan if subscription else None
++    from utils import selfhost_auth
++
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        plan = PlanType.unlimited
++    else:
++        subscription = users_db.get_user_valid_subscription(uid)
++        plan = subscription.plan if subscription else None
+     paid = is_paid_phone_call_plan(plan)
+     config = get_config_for_plan(plan)
+     used, reset_at = phone_call_usage_db.get_current_month_count(uid)
+@@ -162,8 +167,13 @@ def get_quota_snapshot(uid: str) -> QuotaSnapshot:
+ 
+ def reserve_phone_call_quota(uid: str) -> QuotaSnapshot:
+     """Resolve plan/config and reserve one free-tier call slot atomically."""
+-    subscription = users_db.get_user_valid_subscription(uid)
+-    plan = subscription.plan if subscription else None
++    from utils import selfhost_auth
++
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        plan = PlanType.unlimited
++    else:
++        subscription = users_db.get_user_valid_subscription(uid)
++        plan = subscription.plan if subscription else None
+     paid = is_paid_phone_call_plan(plan)
+     config = get_config_for_plan(plan)
+     monthly_limit = config.get('monthly_call_limit')
+diff --git a/backend/utils/screen_vector_entitlements.py b/backend/utils/screen_vector_entitlements.py
+index c6b9c408f6..5887aed4f0 100644
+--- a/backend/utils/screen_vector_entitlements.py
++++ b/backend/utils/screen_vector_entitlements.py
+@@ -147,6 +147,13 @@ def refresh_subscription(uid: str, subscription: Any, *, force_refresh: bool = F
+ 
+ 
+ def resolve_subscription(uid: str, subscription: Any, *, already_fresh: bool = False) -> dict[str, Any]:
++    from utils import selfhost_auth
++
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        from config.plan_catalog import PlanType, get_entitlement_version
++
++        return get_entitlement_version(PlanType.unlimited)
++
+     snapshot = subscription if already_fresh else refresh_subscription(uid, subscription)
+     if _field(snapshot, 'stripe_subscription_id') and (configured_ladder_prices() or LADDER_V1_STRIPE_PRICES):
+         # Identity is cached, policy is not. Mixed-mode unknown prices cannot
+diff --git a/backend/utils/selfhost_auth.py b/backend/utils/selfhost_auth.py
+index 91e0209a83..5ac3d0b2d8 100644
+--- a/backend/utils/selfhost_auth.py
++++ b/backend/utils/selfhost_auth.py
+@@ -142,6 +142,21 @@ def is_enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
+     return bool(jwt_secret) and not bool(emulator_host)
+ 
+ 
++def is_unlimited_selfhost(environ: Optional[Mapping[str, str]] = None) -> bool:
++    """Return True when native self-hosted auth is active and OMI_SELFHOST_UNLIMITED is enabled."""
++    source = os.environ if environ is None else environ
++    try:
++        auth_enabled = is_enabled(source)
++    except AuthConfigError:
++        return False
++    return auth_enabled and _parse_bool(source.get('OMI_SELFHOST_UNLIMITED'), default=False)
++
++
++def is_unlimited_selfhost_user(uid: Any, environ: Optional[Mapping[str, str]] = None) -> bool:
++    """Return True when unlimited self-host entitlements apply to a non-empty user ID."""
++    return isinstance(uid, str) and bool(uid.strip()) and is_unlimited_selfhost(environ)
++
++
+ def load_config(environ: Optional[Mapping[str, str]] = None) -> SelfhostAuthConfig:
+     source = os.environ if environ is None else environ
+     enabled = is_enabled(source)
+diff --git a/backend/utils/stt/allowance_watch.py b/backend/utils/stt/allowance_watch.py
+index fbbaf4ddb6..28ec629e6e 100644
+--- a/backend/utils/stt/allowance_watch.py
++++ b/backend/utils/stt/allowance_watch.py
+@@ -61,7 +61,13 @@ def entitlement(uid: str | None, *, customer_funded: bool = False) -> tuple[str,
+         return 'identity_unavailable', None
+     try:
+         users, policy = _policy()
+-        if policy.is_marketplace_reviewer(uid) or uid == policy.RELEASE_PROBE_UID:
++        from utils import selfhost_auth
++
++        if (
++            policy.is_marketplace_reviewer(uid)
++            or uid == policy.RELEASE_PROBE_UID
++            or selfhost_auth.is_unlimited_selfhost_user(uid)
++        ):
+             return 'exempt', None
+         subscription = users.get_user_valid_subscription(uid, provision=False)
+         if subscription is None:
+diff --git a/backend/utils/subscription.py b/backend/utils/subscription.py
+index 9a1d1a3c9e..3e531ad0a5 100644
+--- a/backend/utils/subscription.py
++++ b/backend/utils/subscription.py
+@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
+ 
+ from fastapi import HTTPException
+ import stripe
+-from utils import screen_vector_entitlements
++from utils import screen_vector_entitlements, selfhost_auth
+ 
+ import database.users as users_db
+ import database.user_usage as user_usage_db
+@@ -164,6 +164,8 @@ def should_defer_desktop_processing(uid: str) -> bool:
+     summaries.
+     """
+     try:
++        if selfhost_auth.is_unlimited_selfhost_user(uid):
++            return False
+         if users_db.is_byok_active(uid) and get_byok_key('openai'):
+             return False
+         subscription = users_db.get_user_valid_subscription(uid)
+@@ -850,6 +852,16 @@ def get_chat_quota_snapshot(
+ 
+     Platform is retained for callers; all platforms use the real plan quota.
+     """
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return {
++            'plan': PlanType.unlimited,
++            'unit': 'questions',
++            'used': 0.0,
++            'limit': None,
++            'allowed': True,
++            'reset_at': None,
++            'is_overage_plan': False,
++        }
+     subscription = users_db.get_user_valid_subscription(uid, firestore_client=firestore_client, provision=provision)
+     shared_budget = ladder_v1.budget_snapshot(uid, subscription, firestore_client=firestore_client)
+     plan = subscription.plan if subscription else PlanType.basic
+@@ -916,6 +928,9 @@ def enforce_chat_quota(
+       a canned AI reply for mobile UX. Plus and Unlimited-v2 are explicitly
+       hard-capped by the catalog.
+     """
++    if selfhost_auth.is_unlimited_selfhost_user(uid):
++        return
++
+     # Import at call time: funded_processing imports this module's allowance
+     # resolver, so importing its adapter at module scope would close a cycle.
+     from utils.generated_compute import require_generated_compute
+@@ -1529,6 +1544,8 @@ def resolve_transcription_allowance(
+     """
+     known_limit_seconds: Optional[int] = 0
+     try:
++        if selfhost_auth.is_unlimited_selfhost_user(uid):
++            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'selfhost_unlimited', limit_seconds=None)
+         # The reviewer identities the subscription snapshot already treats as
+         # unlimited in both the snapshot and admission.
+         if is_marketplace_reviewer(uid):
+@@ -1668,6 +1685,8 @@ def resolve_conversation_processing_allowance(
+     """
+     try:
+         _ = source  # plan-wide budget; signature matches the transcription resolver
++        if selfhost_auth.is_unlimited_selfhost_user(uid):
++            return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'selfhost_unlimited')
+         if is_marketplace_reviewer(uid):
+             return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'marketplace_reviewer')
+         if byok_active is _UNRESOLVED:

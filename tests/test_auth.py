@@ -403,6 +403,107 @@ def test_firebase_auth_bridge_routes_to_native_store(monkeypatch):
         dummy_mod.get_user(uid)
 
 
+def test_selfhost_unlimited_env_resolution():
+    sa = _import_selfhost_auth()
+
+    assert sa.is_unlimited_selfhost({'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET}) is False
+    assert (
+        sa.is_unlimited_selfhost(
+            {'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET, 'OMI_SELFHOST_UNLIMITED': 'false'}
+        )
+        is False
+    )
+    assert (
+        sa.is_unlimited_selfhost(
+            {'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET, 'OMI_SELFHOST_UNLIMITED': 'true'}
+        )
+        is True
+    )
+    assert sa.is_unlimited_selfhost({'OMI_AUTH_MODE': 'firebase', 'OMI_SELFHOST_UNLIMITED': 'true'}) is False
+    assert sa.is_unlimited_selfhost({'OMI_AUTH_MODE': 'bogus', 'OMI_SELFHOST_UNLIMITED': 'true'}) is False
+
+    unlimited_env = {'OMI_AUTH_MODE': 'native', 'OMI_AUTH_JWT_SECRET': TEST_JWT_SECRET, 'OMI_SELFHOST_UNLIMITED': 'true'}
+    assert sa.is_unlimited_selfhost_user('random-uuid-123', unlimited_env) is True
+    assert sa.is_unlimited_selfhost_user('   ', unlimited_env) is False
+    assert sa.is_unlimited_selfhost_user(None, unlimited_env) is False
+
+
+def test_selfhost_unlimited_allowances_and_ui_flags(monkeypatch):
+    sa = _import_selfhost_auth()
+
+    db = FakeFirestoreClient()
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'test-encryption-secret-for-ci-only-not-for-production')
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:6565')
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'omi-selfhost-unit')
+    monkeypatch.setenv('OMI_AUTH_MODE', 'native')
+    monkeypatch.setenv('OMI_AUTH_JWT_SECRET', TEST_JWT_SECRET)
+    monkeypatch.setenv('OMI_SELFHOST_UNLIMITED', 'true')
+    monkeypatch.delenv('FIREBASE_AUTH_EMULATOR_HOST', raising=False)
+    monkeypatch.setattr(sa, 'get_firestore_client', lambda: db)
+
+    reg = sa.register_user('unlimited@example.com', 'password1234', firestore_client=db)
+    uid = reg['uid']
+
+    from database import app_review_config
+    from models.users import PlanType, SubscriptionStatus
+    from routers import users as users_router
+    from utils import funded_processing, screen_vector_entitlements, subscription as sub_utils
+    from utils.stt import allowance_watch
+
+    for platform in ('android', 'ios', 'macos', 'web', None):
+        assert app_review_config.should_hide_subscription_ui(uid, platform, '1.0.0') is True
+
+    tx_allowance = sub_utils.resolve_transcription_allowance(uid, source='android')
+    assert tx_allowance.mode == 'managed'
+    assert tx_allowance.managed is True
+    assert tx_allowance.remaining_seconds is None
+    assert tx_allowance.limit_seconds is None
+    assert tx_allowance.reason == 'selfhost_unlimited'
+    assert sub_utils.has_transcription_credits(uid, source='android') is True
+    assert sub_utils.get_remaining_transcription_seconds(uid, source='android') is None
+
+    proc_allowance = sub_utils.resolve_conversation_processing_allowance(uid, source='android')
+    assert proc_allowance.allowed is True
+    assert proc_allowance.remaining_seconds is None
+    assert proc_allowance.reason == 'selfhost_unlimited'
+    assert sub_utils.has_conversation_processing_credits(uid, source='android') is True
+    assert sub_utils.should_skip_omi_paid_postprocessing(uid, uses_custom_stt=True) is False
+    assert sub_utils.should_defer_desktop_processing(uid) is False
+
+    chat_snapshot = sub_utils.get_chat_quota_snapshot(uid, platform='android')
+    assert chat_snapshot['plan'] == PlanType.unlimited
+    assert chat_snapshot['limit'] is None
+    assert chat_snapshot['allowed'] is True
+    assert chat_snapshot['is_overage_plan'] is False
+    sub_utils.enforce_chat_quota(uid, platform='android')
+
+    assert funded_processing.allowance(uid).reason == 'selfhost_unlimited'
+    assert funded_processing.paid_owner(uid) is True
+    assert allowance_watch.entitlement(uid) == ('exempt', None)
+    assert screen_vector_entitlements.resolve_subscription(uid, None)['capabilities']['cloud_screen_vectors'] is True
+
+    already_read: Dict[str, Any] = {}
+    resp = users_router._user_subscription_response(uid, 'android', '1.0.0', already_read, None)
+    assert resp.show_subscription_ui is False
+    assert resp.trial_eligible is False
+    assert resp.available_plans == []
+    assert resp.transcription_seconds_limit == 0
+    assert resp.subscription.plan == PlanType.unlimited
+    assert resp.subscription.status == SubscriptionStatus.active
+    assert resp.subscription.limits.transcription_seconds is None
+    assert resp.subscription.limits.chat_questions_per_month is None
+    assert resp.chat_quota_allowed is True
+    assert resp.phone_call_quota is not None
+    assert resp.phone_call_quota.has_access is True
+    assert resp.phone_call_quota.is_paid is True
+
+    # Opt-in guard: disabling OMI_SELFHOST_UNLIMITED restores standard checks.
+    monkeypatch.setenv('OMI_SELFHOST_UNLIMITED', 'false')
+    monkeypatch.setattr(app_review_config, 'get_review_config', lambda _platform: {})
+    assert app_review_config.should_hide_subscription_ui(uid, 'android', '1.0.0') is False
+    assert sub_utils.resolve_transcription_allowance(uid, source='android', subscription=None).reason != 'selfhost_unlimited'
+
+
 # ---------------------------------------------------------------------------
 # Container integration tests (real postgres:16 + kor + redis + omi-backend,
 # zero Firebase Auth emulator)
@@ -600,6 +701,57 @@ def test_integration_omi_users_delete_account_endpoint():
 
 
 @pytest.mark.integration
+def test_integration_unlimited_selfhost_subscription():
+    """Verify freshly registered random-UUID native user receives unlimited entitlements and hidden paywall."""
+    url = _require_integration_url()
+    email = f'unlimited-flow-{int(time.time() * 1000)}@example.com'
+    password = 'strong-password-1234'
+
+    with httpx.Client(base_url=url, timeout=20.0) as client:
+        r_reg = client.post('/v1/auth/register', json={'email': email, 'password': password, 'name': 'Unlimited User'})
+        assert r_reg.status_code == 201, r_reg.text
+        reg = r_reg.json()
+        access_token = reg['access_token']
+        headers = {'Authorization': f'Bearer {access_token}', 'X-App-Platform': 'android', 'X-App-Version': '1.0.531'}
+
+        r_sub = client.get('/v1/users/me/subscription', headers=headers)
+        assert r_sub.status_code == 200, r_sub.text
+        body = r_sub.json()
+        assert body['show_subscription_ui'] is False
+        assert body['trial_eligible'] is False
+        assert body['available_plans'] == []
+        assert body['transcription_seconds_limit'] == 0
+        assert body['subscription']['plan'] == 'unlimited'
+        assert body['subscription']['status'] == 'active'
+        assert body['subscription']['limits']['transcription_seconds'] is None
+        assert body['subscription']['limits']['chat_questions_per_month'] is None
+        assert body['transcription_allowance'] == {
+            'mode': 'managed',
+            'remaining_seconds': None,
+            'reason': 'selfhost_unlimited',
+        }
+        assert body['chat_quota_allowed'] is True
+        assert body['phone_call_quota']['has_access'] is True
+        assert body['phone_call_quota']['is_paid'] is True
+        assert body['cloud_screen_vectors'] is True
+
+        # Without mobile headers (e.g. generic HTTP client), subscription UI must still remain hidden.
+        r_sub_plain = client.get('/v1/users/me/subscription', headers={'Authorization': f'Bearer {access_token}'})
+        assert r_sub_plain.status_code == 200, r_sub_plain.text
+        assert r_sub_plain.json()['show_subscription_ui'] is False
+        assert r_sub_plain.json()['trial_eligible'] is False
+
+        r_quota = client.get('/v1/users/me/usage-quota', headers=headers)
+        assert r_quota.status_code == 200, r_quota.text
+        quota = r_quota.json()
+        assert quota['allowed'] is True
+        assert quota['limit'] is None
+        assert quota['plan_type'] == 'unlimited'
+
+        assert client.delete('/v1/auth/account', headers={'Authorization': f'Bearer {access_token}'}).status_code == 200
+
+
+@pytest.mark.integration
 def test_integration_single_user_mode():
     if not SINGLE_USER_URL:
         pytest.skip('OMI_AUTH_TEST_SINGLE_USER_URL not set; skipping single-user container integration test')
@@ -616,6 +768,17 @@ def test_integration_single_user_mode():
         )
         assert r_owner.status_code == 201, r_owner.text
         owner_token = r_owner.json()['access_token']
+
+        # Single-user test service leaves OMI_SELFHOST_UNLIMITED unset, verifying opt-in behavior.
+        r_sub_opt_out = client.get(
+            '/v1/users/me/subscription',
+            headers={'Authorization': f'Bearer {owner_token}', 'X-App-Platform': 'android'},
+        )
+        assert r_sub_opt_out.status_code == 200, r_sub_opt_out.text
+        opt_out_body = r_sub_opt_out.json()
+        assert opt_out_body['show_subscription_ui'] is True
+        assert opt_out_body['subscription']['plan'] == 'basic'
+        assert opt_out_body['transcription_allowance']['reason'] != 'selfhost_unlimited'
 
         r_mode2 = client.get('/v1/auth/mode')
         assert r_mode2.status_code == 200

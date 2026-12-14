@@ -50,6 +50,7 @@ services:
       OMI_AUTH_JWT_SECRET: test-jwt-signing-secret-for-ci-only-not-for-production
       OMI_AUTH_ALLOW_SIGNUP: "true"
       OMI_AUTH_SINGLE_USER: "false"
+      OMI_SELFHOST_UNLIMITED: "true"
       LOCAL_DEVELOPMENT: "true"
       ACCOUNT_DELETION_DISPATCH_MODE: inline
       STT_SERVICE_MODELS: parakeet

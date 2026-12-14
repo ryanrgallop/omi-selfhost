@@ -19,6 +19,7 @@ x-omi-common-env: &omi-common-env
   OMI_AUTH_JWT_SECRET: ${OMI_AUTH_JWT_SECRET:-change-me-to-a-long-random-jwt-signing-secret}
   OMI_AUTH_ALLOW_SIGNUP: ${OMI_AUTH_ALLOW_SIGNUP:-true}
   OMI_AUTH_SINGLE_USER: ${OMI_AUTH_SINGLE_USER:-false}
+  OMI_SELFHOST_UNLIMITED: ${OMI_SELFHOST_UNLIMITED:-true}
   ENCRYPTION_SECRET: ${OMI_ENCRYPTION_SECRET:-change-me-to-at-least-48-random-characters-for-encryption}
   ADMIN_KEY_AUTH_ENABLED: "false"
   FIRESTORE_EMULATOR_HOST: kor:6565
