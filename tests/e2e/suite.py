@@ -733,6 +733,7 @@ def proof_4_search_typesense_qdrant(ctx: SuiteContext) -> Dict[str, Any]:
             "My sister Emma lives in Portland and works as a nurse.",
             "I play pickleball every Tuesday night.",
             "My favorite hiking trail is Torrey Pines.",
+            "I need to drop off the parcel at the post office and to check on the reservation.",
         ]
         q_before = _qdrant_uid_count(ctx, ctx.uid)
         created_mem_ids: List[str] = []
@@ -765,7 +766,7 @@ def proof_4_search_typesense_qdrant(ctx: SuiteContext) -> Dict[str, Any]:
             ("what sport do I play", "pickleball"),
             ("where do I like to hike", "Torrey"),
         ]
-        keywords = ["nurse", "pickleball", "Torrey"]
+        keywords = ["nurse", "pickleball", "Torrey", "parcel"]
         ranked_ok = 0
         for query, want in memory_queries:
             r_ms = client.post(
