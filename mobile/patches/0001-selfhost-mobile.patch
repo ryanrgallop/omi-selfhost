@@ -1,5 +1,5 @@
 diff --git a/app/android/app/build.gradle b/app/android/app/build.gradle
-index 479ff02..f9f241b 100644
+index 479ff0256b..f9f241b731 100644
 --- a/app/android/app/build.gradle
 +++ b/app/android/app/build.gradle
 @@ -126,6 +126,9 @@ android {
@@ -13,7 +13,7 @@ index 479ff02..f9f241b 100644
  
      signingConfigs {
 diff --git a/app/android/app/src/dev/AndroidManifest.xml b/app/android/app/src/dev/AndroidManifest.xml
-index 2edddbe..5a95318 100644
+index 2edddbeea2..5a95318ec0 100644
 --- a/app/android/app/src/dev/AndroidManifest.xml
 +++ b/app/android/app/src/dev/AndroidManifest.xml
 @@ -1,5 +1,10 @@
@@ -28,7 +28,7 @@ index 2edddbe..5a95318 100644
              <intent-filter>
                  <action android:name="android.intent.action.VIEW" />
 diff --git a/app/android/app/src/main/AndroidManifest.xml b/app/android/app/src/main/AndroidManifest.xml
-index 4ec3e40..be77cba 100644
+index 4ec3e408f8..be77cba608 100644
 --- a/app/android/app/src/main/AndroidManifest.xml
 +++ b/app/android/app/src/main/AndroidManifest.xml
 @@ -236,5 +236,9 @@
@@ -42,7 +42,7 @@ index 4ec3e40..be77cba 100644
      </application>
  </manifest>
 diff --git a/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt b/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
-index 1ae0d77..fbe66de 100644
+index 1ae0d77621..fbe66de0bc 100644
 --- a/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
 +++ b/app/android/app/src/main/kotlin/com/example/my_project/MainActivity.kt
 @@ -125,6 +125,15 @@ class MainActivity: FlutterActivity() {
@@ -62,7 +62,7 @@ index 1ae0d77..fbe66de 100644
              call, result ->
              if(call.method == "setNotificationOnKillService"){
 diff --git a/app/lib/backend/preferences.dart b/app/lib/backend/preferences.dart
-index f36b241..e02ab80 100644
+index f36b241527..e02ab80e18 100644
 --- a/app/lib/backend/preferences.dart
 +++ b/app/lib/backend/preferences.dart
 @@ -54,6 +54,7 @@ class SharedPreferencesUtil {
@@ -191,7 +191,7 @@ index f36b241..e02ab80 100644
      return await _preferences?.clear() ?? false;
    }
 diff --git a/app/lib/env/env.dart b/app/lib/env/env.dart
-index a4c6f43..efca9c4 100644
+index a4c6f43d36..efca9c4824 100644
 --- a/app/lib/env/env.dart
 +++ b/app/lib/env/env.dart
 @@ -6,6 +6,8 @@ import 'environment_profile.dart';
@@ -241,7 +241,7 @@ index a4c6f43..efca9c4 100644
        if (!_isLocalDevelopmentApi(normalized)) {
          throw StateError(
 diff --git a/app/lib/env/physical_qualification.dart b/app/lib/env/physical_qualification.dart
-index 4cb3c1a..42e8f24 100644
+index 4cb3c1ac0a..42e8f244ff 100644
 --- a/app/lib/env/physical_qualification.dart
 +++ b/app/lib/env/physical_qualification.dart
 @@ -13,6 +13,9 @@ import 'package:omi/startup/boot_journal.dart';
@@ -255,7 +255,7 @@ index 4cb3c1a..42e8f24 100644
    static Future<void> _runtimeWrites = Future<void>.value();
  
 diff --git a/app/lib/main.dart b/app/lib/main.dart
-index 50a51cf..5b60b89 100644
+index 50a51cf399..5b60b89f82 100644
 --- a/app/lib/main.dart
 +++ b/app/lib/main.dart
 @@ -302,7 +302,7 @@ Future _init() async {
@@ -329,7 +329,7 @@ index 50a51cf..5b60b89 100644
      await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
      SyncReconciler.instance.onForeground();
 diff --git a/app/lib/mobile/mobile_app.dart b/app/lib/mobile/mobile_app.dart
-index d644a78..3b15996 100644
+index d644a789de..3b159968aa 100644
 --- a/app/lib/mobile/mobile_app.dart
 +++ b/app/lib/mobile/mobile_app.dart
 @@ -56,7 +56,7 @@ class _MobileAppState extends State<MobileApp> {
@@ -341,8 +341,47 @@ index d644a78..3b15996 100644
              check: authProvider.checkAccountDeletion,
              onFinished: () =>
                  Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false),
+diff --git a/app/lib/pages/conversation_detail/page.dart b/app/lib/pages/conversation_detail/page.dart
+index bc55d4f64c..fb55d9c9aa 100644
+--- a/app/lib/pages/conversation_detail/page.dart
++++ b/app/lib/pages/conversation_detail/page.dart
+@@ -1013,6 +1013,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
+               conversationId: conversation.id,
+               action: 'ask_agent',
+             );
++            if (askAboutConversationUsesOmiChat) {
++              _openAskOmi(provider);
++              return;
++            }
+             showAskAgentSheet(context, conversation);
+           },
+         ),
+diff --git a/app/lib/pages/conversation_detail/widgets/ask_agent_sheet.dart b/app/lib/pages/conversation_detail/widgets/ask_agent_sheet.dart
+index 90261aa2be..ae0908d09d 100644
+--- a/app/lib/pages/conversation_detail/widgets/ask_agent_sheet.dart
++++ b/app/lib/pages/conversation_detail/widgets/ask_agent_sheet.dart
+@@ -3,12 +3,19 @@ import 'package:flutter/material.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ 
+ import 'package:omi/backend/schema/conversation.dart';
++import 'package:omi/env/env.dart';
++import 'package:omi/env/environment_profile.dart';
+ import 'package:omi/pages/settings/connect_agent/chatgpt_connect_sheet.dart';
+ import 'package:omi/services/agent_connect/agent_connections.dart';
+ import 'package:omi/services/agent_connect/agent_prompts.dart';
+ import 'package:omi/ui/ui.dart';
+ import 'package:omi/utils/l10n_extensions.dart';
+ 
++/// In self-hosted or local_dev builds, "Ask about this conversation" opens Omi's own chat
++/// scoped to the conversation (answered by the self-hosted backend) instead of this sheet,
++/// which hands the question to ChatGPT through Omi's cloud connector.
++bool get askAboutConversationUsesOmiChat => Env.selfhosted || Env.profile == AppEnvironmentProfile.localDev;
++
+ /// Ask an AI app about one conversation without pasting it: the question names the conversation and
+ /// the app looks it up through its Omi connector. ChatGPT opens with the question typed in once it
+ /// is connected; Copy works for any app. Pops `true` when the person chose to connect ChatGPT first.
 diff --git a/app/lib/pages/onboarding/auth.dart b/app/lib/pages/onboarding/auth.dart
-index 771cbb8..255f8bb 100644
+index 771cbb868c..255f8bb508 100644
 --- a/app/lib/pages/onboarding/auth.dart
 +++ b/app/lib/pages/onboarding/auth.dart
 @@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
@@ -552,7 +591,7 @@ index 771cbb8..255f8bb 100644
                const SizedBox(height: 24),
  
 diff --git a/app/lib/pages/onboarding/setup_page.dart b/app/lib/pages/onboarding/setup_page.dart
-index 0800bf0..5236321 100644
+index 0800bf0f01..5236321a91 100644
 --- a/app/lib/pages/onboarding/setup_page.dart
 +++ b/app/lib/pages/onboarding/setup_page.dart
 @@ -1,7 +1,7 @@
@@ -574,7 +613,7 @@ index 0800bf0..5236321 100644
          debugPrint('OnboardingSetupPage: review request failed: $error');
        }
 diff --git a/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart b/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
-index 80b22aa..2e95f1c 100644
+index 80b22aad5a..2e95f1cd23 100644
 --- a/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
 +++ b/app/lib/pages/onboarding/variants/yinka/activation/activation_flow.dart
 @@ -3,7 +3,7 @@ import 'dart:async';
@@ -596,7 +635,7 @@ index 80b22aa..2e95f1c 100644
          ),
      };
 diff --git a/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart b/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
-index 007bc80..4cecaa2 100644
+index 007bc80287..4cecaa2cb3 100644
 --- a/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
 +++ b/app/lib/pages/onboarding/variants/yinka/yinka_onboarding_flow.dart
 @@ -18,6 +18,7 @@ import 'package:omi/pages/paywall/paywall_router.dart';
@@ -621,7 +660,7 @@ index 007bc80..4cecaa2 100644
              PlatformManager.instance.analytics.onboardingStepCompleted('Name');
            },
 diff --git a/app/lib/pages/onboarding/wrapper.dart b/app/lib/pages/onboarding/wrapper.dart
-index d5b27ea..b4a0fd0 100644
+index d5b27eac34..b4a0fd0509 100644
 --- a/app/lib/pages/onboarding/wrapper.dart
 +++ b/app/lib/pages/onboarding/wrapper.dart
 @@ -624,9 +624,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
@@ -638,7 +677,7 @@ index d5b27ea..b4a0fd0 100644
            PlatformManager.instance.analytics.onboardingStepCompleted('Name');
          },
 diff --git a/app/lib/pages/settings/change_name_widget.dart b/app/lib/pages/settings/change_name_widget.dart
-index 363af04..67a854c 100644
+index 363af04f28..67a854c27c 100644
 --- a/app/lib/pages/settings/change_name_widget.dart
 +++ b/app/lib/pages/settings/change_name_widget.dart
 @@ -22,9 +22,9 @@ class _ChangeNameWidgetState extends State<ChangeNameWidget> {
@@ -654,7 +693,7 @@ index 363af04..67a854c 100644
      nameController.addListener(_onNameChanged);
      super.initState();
 diff --git a/app/lib/providers/auth_provider.dart b/app/lib/providers/auth_provider.dart
-index 89151f8..01c3048 100644
+index 89151f8669..01c3048c08 100644
 --- a/app/lib/providers/auth_provider.dart
 +++ b/app/lib/providers/auth_provider.dart
 @@ -20,6 +20,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -836,7 +875,7 @@ index 89151f8..01c3048 100644
    Future<void> onLocalDevSignIn(Function() onSignIn) async {
      if (loading) return;
 diff --git a/app/lib/services/app_review_service.dart b/app/lib/services/app_review_service.dart
-index 8a01465..e340f58 100644
+index 8a01465d7a..e340f5885e 100644
 --- a/app/lib/services/app_review_service.dart
 +++ b/app/lib/services/app_review_service.dart
 @@ -3,6 +3,7 @@ import 'dart:convert';
@@ -875,7 +914,7 @@ index 8a01465..e340f58 100644
    final SharedPreferences? _providedStorage;
 diff --git a/app/lib/services/auth/selfhost_auth_service.dart b/app/lib/services/auth/selfhost_auth_service.dart
 new file mode 100644
-index 0000000..51b4aae
+index 0000000000..51b4aaea77
 --- /dev/null
 +++ b/app/lib/services/auth/selfhost_auth_service.dart
 @@ -0,0 +1,330 @@
@@ -1210,7 +1249,7 @@ index 0000000..51b4aae
 +  }
 +}
 diff --git a/app/lib/services/auth_service.dart b/app/lib/services/auth_service.dart
-index 545b152..fc50617 100644
+index 545b152341..fc50617310 100644
 --- a/app/lib/services/auth_service.dart
 +++ b/app/lib/services/auth_service.dart
 @@ -20,6 +20,7 @@ import 'package:omi/env/env.dart';
@@ -1359,7 +1398,7 @@ index 545b152..fc50617 100644
        if (user == null) {
          Logger.debug('Firebase user is null, skipping Firebase profile update');
 diff --git a/app/lib/services/notifications/notification_service_fcm.dart b/app/lib/services/notifications/notification_service_fcm.dart
-index 6e67da9..93e0596 100644
+index 6e67da9236..93e05969a5 100644
 --- a/app/lib/services/notifications/notification_service_fcm.dart
 +++ b/app/lib/services/notifications/notification_service_fcm.dart
 @@ -79,7 +79,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
@@ -1381,7 +1420,7 @@ index 6e67da9..93e0596 100644
      // Settle a newly observed auth generation before enabling token callbacks.
      final owner = AuthService.instance.captureSessionSnapshot();
 diff --git a/app/lib/services/on_device/on_device_background.dart b/app/lib/services/on_device/on_device_background.dart
-index e847bbf..5e5e9dd 100644
+index e847bbf4db..5e5e9dde0e 100644
 --- a/app/lib/services/on_device/on_device_background.dart
 +++ b/app/lib/services/on_device/on_device_background.dart
 @@ -1,9 +1,10 @@
@@ -1425,7 +1464,7 @@ index e847bbf..5e5e9dd 100644
          sync.clearUserData();
          unawaited(runner?.cancel());
 diff --git a/app/lib/services/onboarding_sync_runtime.dart b/app/lib/services/onboarding_sync_runtime.dart
-index b6fdfa5..ccfdab2 100644
+index b6fdfa567d..ccfdab2889 100644
 --- a/app/lib/services/onboarding_sync_runtime.dart
 +++ b/app/lib/services/onboarding_sync_runtime.dart
 @@ -1,6 +1,5 @@
@@ -1444,8 +1483,51 @@ index b6fdfa5..ccfdab2 100644
      _connection = ConnectivityService().onConnectionChange.listen((connected) {
        if (connected) wake();
      });
+diff --git a/app/lib/services/services.dart b/app/lib/services/services.dart
+index 346e467c38..a5f5cd7624 100644
+--- a/app/lib/services/services.dart
++++ b/app/lib/services/services.dart
+@@ -3,6 +3,7 @@ import 'dart:io';
+ import 'dart:typed_data';
+ 
+ import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
+ import 'package:flutter_background_service/flutter_background_service.dart';
+ import 'package:flutter_sound/flutter_sound.dart';
+ 
+@@ -210,10 +211,21 @@ class BackgroundService {
+     });
+   }
+ 
++  // flutter_background_service_android 6.3.x takes a PARTIAL_WAKE_LOCK when the service
++  // starts and never releases it, so after one voice recording the phone cannot deep-sleep
++  // until the app process dies.
++  static const _lockChannel = MethodChannel('com.omi/bg_service_lock');
++
+   void stop() {
+     Logger.debug("invoke stop");
+     if (_status == null) return;
+     _service.invoke("stop");
++    if (Platform.isAndroid) {
++      _lockChannel.invokeMethod<int>('release').catchError((Object e) {
++        Logger.debug('bg service lock release failed: $e');
++        return 0;
++      });
++    }
+   }
+ 
+   void onStop(ServiceInstance instance) async {
+@@ -350,6 +362,8 @@ class MicRecorderBackgroundService implements IMicRecorderService {
+   @override
+   void stop() {
+     _runner.stopRecorder();
++    // Stop the background service so its mic notification and wake lock end with the recording.
++    _runner.stop();
+   }
+ 
+   @override
 diff --git a/app/lib/services/siri_integration.dart b/app/lib/services/siri_integration.dart
-index 9f002b9..a9d989c 100644
+index 9f002b9676..a9d989c1b5 100644
 --- a/app/lib/services/siri_integration.dart
 +++ b/app/lib/services/siri_integration.dart
 @@ -23,6 +23,7 @@ import 'package:omi/backend/http/api/conversations.dart';
@@ -1466,7 +1548,7 @@ index 9f002b9..a9d989c 100644
  
    @override
 diff --git a/app/lib/services/telemetry/client_telemetry_transport.dart b/app/lib/services/telemetry/client_telemetry_transport.dart
-index 5016ec2..9bf1ca6 100644
+index 5016ec2434..9bf1ca62d1 100644
 --- a/app/lib/services/telemetry/client_telemetry_transport.dart
 +++ b/app/lib/services/telemetry/client_telemetry_transport.dart
 @@ -1,7 +1,6 @@
@@ -1498,8 +1580,25 @@ index 5016ec2..9bf1ca6 100644
      return AuthService.instance.getIdToken();
    };
    telemetry.outbox.post = _postBatch;
+diff --git a/app/lib/services/wals/ring_storage_sync.dart b/app/lib/services/wals/ring_storage_sync.dart
+index 52a31d2cf5..829a844991 100644
+--- a/app/lib/services/wals/ring_storage_sync.dart
++++ b/app/lib/services/wals/ring_storage_sync.dart
+@@ -1156,7 +1156,11 @@ class RingStorageSyncImpl implements RingStorageSync {
+           });
+         }
+         final audio = record.sublist(RingProtocol.timestampBytes);
+-        final frames = ringDrainRecoveryEnabled ? decodeCustodyRingAudio(audio) : RingProtocol.parseAudioPayload(audio);
++        // Only firmware that advertises custody caps (3.0.23+) writes strict zero-terminated records;
++        // older ring firmware (3.0.21) ends a full record with the next frame's size byte and stale bytes.
++        final frames = ringDrainRecoveryEnabled && ringInfo.advertisedCaps != 0
++            ? decodeCustodyRingAudio(audio)
++            : RingProtocol.parseAudioPayload(audio);
+         RingCustodyDiagnostics.shared.record(custodyDeviceId,
+             epoch: epoch,
+             ringId: ringId,
 diff --git a/app/lib/utils/analytics/analytics_manager.dart b/app/lib/utils/analytics/analytics_manager.dart
-index 1e97ce8..a07b01c 100644
+index 1e97ce85e9..a07b01c121 100644
 --- a/app/lib/utils/analytics/analytics_manager.dart
 +++ b/app/lib/utils/analytics/analytics_manager.dart
 @@ -174,7 +174,7 @@ class AnalyticsManager {
@@ -1521,7 +1620,7 @@ index 1e97ce8..a07b01c 100644
      if (_adapter == null && Env.posthogApiKey != null) {
        _adapter = PostHogAnalyticsAdapter(
 diff --git a/app/lib/utils/debugging/crashlytics_manager.dart b/app/lib/utils/debugging/crashlytics_manager.dart
-index 2c8bb47..0ca54d5 100644
+index 2c8bb471b1..0ca54d5485 100644
 --- a/app/lib/utils/debugging/crashlytics_manager.dart
 +++ b/app/lib/utils/debugging/crashlytics_manager.dart
 @@ -22,6 +22,10 @@ class CrashlyticsManager {
@@ -1585,8 +1684,56 @@ index 2c8bb47..0ca54d5 100644
    }
  
    Future<void> reportCrash(
+diff --git a/app/lib/utils/logger.dart b/app/lib/utils/logger.dart
+index 24208e3680..d43d927a80 100644
+--- a/app/lib/utils/logger.dart
++++ b/app/lib/utils/logger.dart
+@@ -13,13 +13,13 @@ class CrashlyticsTalkerObserver extends TalkerObserver {
+ 
+   @override
+   void onError(err) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.recordError(err.error, err.stackTrace, reason: err.message);
+   }
+ 
+   @override
+   void onException(err) {
+-    if (PhysicalQualification.enabled) return;
++    if (PhysicalQualification.externalSdksOff) return;
+     FirebaseCrashlytics.instance.recordError(err.exception, err.stackTrace, reason: err.message);
+   }
+ }
+diff --git a/app/lib/utils/platform/platform_manager.dart b/app/lib/utils/platform/platform_manager.dart
+index d534936acd..91a2c02d79 100644
+--- a/app/lib/utils/platform/platform_manager.dart
++++ b/app/lib/utils/platform/platform_manager.dart
+@@ -96,5 +96,5 @@ class PlatformManager {
+ 
+   bool get isAnalyticsSupported => PlatformService.isAnalyticsSupported;
+   bool get isDebuggingSupported => PlatformService.isCrashlyticsSupported;
+-  bool get isFCMSupported => !PhysicalQualification.enabled && (Platform.isAndroid || Platform.isIOS);
++  bool get isFCMSupported => !PhysicalQualification.externalSdksOff && (Platform.isAndroid || Platform.isIOS);
+ }
+diff --git a/app/lib/utils/platform/platform_service.dart b/app/lib/utils/platform/platform_service.dart
+index f3f0a9455d..6a1489c1eb 100644
+--- a/app/lib/utils/platform/platform_service.dart
++++ b/app/lib/utils/platform/platform_service.dart
+@@ -10,9 +10,9 @@ class PlatformService {
+   static bool get isIOS => Platform.isIOS;
+   static bool get isMobile => isAndroid || isIOS;
+   static bool get isApple => isIOS;
+-  static bool get isAnalyticsSupported => !PhysicalQualification.enabled && !(kIsWeb);
+-  static bool get isIntercomSupported => !PhysicalQualification.enabled;
+-  static bool get isCrashlyticsSupported => !PhysicalQualification.enabled;
++  static bool get isAnalyticsSupported => !PhysicalQualification.externalSdksOff && !(kIsWeb);
++  static bool get isIntercomSupported => !PhysicalQualification.externalSdksOff;
++  static bool get isCrashlyticsSupported => !PhysicalQualification.externalSdksOff;
+ 
+   /// iOS reports `Version 18.2 (Build 22C150)` (NSProcessInfo's version
+   /// string, which always leads with `Version`), so the major version is the
 diff --git a/app/lib/widgets/upgrade_alert.dart b/app/lib/widgets/upgrade_alert.dart
-index 70c6d1d..4946bb1 100644
+index 70c6d1d7a8..4946bb11bb 100644
 --- a/app/lib/widgets/upgrade_alert.dart
 +++ b/app/lib/widgets/upgrade_alert.dart
 @@ -1,5 +1,6 @@
