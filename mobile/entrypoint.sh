@@ -136,34 +136,48 @@ LOW_MEM="false"
 if [[ "$MEM_KB" -gt 0 && "$MEM_KB" -lt 8388608 ]]; then
   LOW_MEM="true"
 fi
+USER_GRADLE_XMX="$GRADLE_XMX"
 if [[ -z "$GRADLE_XMX" ]]; then
   if [[ "$LOW_MEM" == "true" ]]; then
-    GRADLE_XMX="2304m"
+    GRADLE_XMX="2112m"
   else
     GRADLE_XMX="4096m"
   fi
 fi
 
+COMPILE_GRADLE_XMX="$GRADLE_XMX"
+if [[ "$LOW_MEM" == "true" && -z "$USER_GRADLE_XMX" ]]; then
+  COMPILE_GRADLE_XMX="1344m"
+fi
+
 METASPACE="512m"
+COMPILE_METASPACE="512m"
+GRADLE_EXTRA_JVM_ARGS=""
+PASS2_EXTRA_JVM_ARGS=""
 if [[ "$LOW_MEM" == "true" ]]; then
-  METASPACE="384m"
+  METASPACE="288m"
+  COMPILE_METASPACE="384m"
+  GRADLE_EXTRA_JVM_ARGS=" -XX:+UseSerialGC"
+  PASS2_EXTRA_JVM_ARGS=" -XX:NewRatio=5"
 fi
 
 if grep -q '^org\.gradle\.jvmargs=' android/gradle.properties; then
-  sed -i "s/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}/" android/gradle.properties
+  sed -i "s/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}${GRADLE_EXTRA_JVM_ARGS}${PASS2_EXTRA_JVM_ARGS}/" android/gradle.properties
 else
-  echo "org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}" >> android/gradle.properties
+  echo "org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=${METASPACE}${GRADLE_EXTRA_JVM_ARGS}${PASS2_EXTRA_JVM_ARGS}" >> android/gradle.properties
 fi
 
 if [[ "$LOW_MEM" == "true" ]]; then
   sed -i '/^org\.gradle\.caching=/d' android/gradle.properties
   echo "org.gradle.caching=false" >> android/gradle.properties
   echo "org.gradle.parallel=false" >> android/gradle.properties
+  echo "org.gradle.vfs.watch=false" >> android/gradle.properties
   echo "org.gradle.workers.max=1" >> android/gradle.properties
   echo "android.r8.maxWorkers=1" >> android/gradle.properties
+  echo "systemProp.java.util.concurrent.ForkJoinPool.common.parallelism=1" >> android/gradle.properties
   echo "kotlin.compiler.execution.strategy=in-process" >> android/gradle.properties
   echo "systemProp.kotlin.daemon.jvm.options=-Xmx512m,-XX:MaxMetaspaceSize=256m" >> android/gradle.properties
-  echo "==> Low-memory mode (<8GiB RAM): Gradle -Xmx${GRADLE_XMX}, Kotlin daemon -Xmx512m, workers=1"
+  echo "==> Low-memory mode (<8GiB RAM): compile -Xmx${COMPILE_GRADLE_XMX}, R8 -Xmx${GRADLE_XMX}, Kotlin daemon -Xmx512m, workers=1"
 fi
 
 # Restrict native CMake/NDK compilation across app and library subprojects to requested ABIs.
@@ -333,10 +347,13 @@ PY
   # --no-daemon Gradle invocations so clang++/LTO, KotlinCompileDaemon/in-process kotlinc,
   # and R8 never share host RAM on <8 GiB hosts.
   echo "==> Pass 0 (low-mem): compiling native CMake/NDK libs"
-  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:merge${FLAVOR_CAP}${MODE_CAP}NativeLibs")
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" "-Dorg.gradle.jvmargs=-Xmx${COMPILE_GRADLE_XMX} -XX:MaxMetaspaceSize=${COMPILE_METASPACE}${GRADLE_EXTRA_JVM_ARGS}" ":app:merge${FLAVOR_CAP}${MODE_CAP}NativeLibs")
+  for kpid in $(ps -eo pid=,args= | awk '/org\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon/ && !/awk/ {print $1}'); do
+    kill "$kpid" 2>/dev/null || true
+  done
 
   echo "==> Pass 1 (low-mem): compiling Kotlin/Java"
-  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:compile${FLAVOR_CAP}${MODE_CAP}JavaWithJavac")
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" "-Dorg.gradle.jvmargs=-Xmx${COMPILE_GRADLE_XMX} -XX:MaxMetaspaceSize=${COMPILE_METASPACE}${GRADLE_EXTRA_JVM_ARGS}" ":app:compile${FLAVOR_CAP}${MODE_CAP}JavaWithJavac")
   for kpid in $(ps -eo pid=,args= | awk '/org\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon/ && !/awk/ {print $1}'); do
     kill "$kpid" 2>/dev/null || true
   done

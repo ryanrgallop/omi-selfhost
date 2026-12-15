@@ -85,6 +85,10 @@ RUN for patch in /tmp/mobile-patches/*.patch; do \
 WORKDIR /src/omi/app
 RUN flutter pub get
 
+# Android SDK's bundled ninja 1.10.2 sporadically segfaults under QEMU x86_64 emulation;
+# use Ubuntu's distro ninja binary instead.
+RUN ln -sf /usr/bin/ninja "${ANDROID_SDK_ROOT}/cmake/${ANDROID_CMAKE_VERSION}/bin/ninja"
+
 COPY mobile/entrypoint.sh /usr/local/bin/omi-build-android
 RUN chmod +x /usr/local/bin/omi-build-android
 
