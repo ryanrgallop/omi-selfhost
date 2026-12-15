@@ -27,8 +27,8 @@ When `TORCH_FLAVOR` is not `cpu`, the `speech` image installs PyTorch + torchaud
 ### 2. Validate and Launch
 
 ```bash
-cp -n .env.example .env
-# Edit .env with your secrets and LLM_BASE_URL / EMBED_BASE_URL settings
+./scripts/init-env.sh --provider ollama
+# Or copy .env.example to .env and set your secrets and LLM_BASE_URL / EMBED_BASE_URL
 
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml config > /dev/null
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build --wait

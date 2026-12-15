@@ -107,8 +107,8 @@ MLX_TTS_MODEL=mlx-community/Kokoro-82M-bf16
 ### 4. Validate and Launch the Stack
 
 ```bash
-cp -n .env.example .env
-# Edit .env with your secrets and MLX_* / LLM_* settings
+./scripts/init-env.sh --provider mlx
+# Edit .env if customizing MLX_* / LLM_* ports or models
 
 docker compose -f docker-compose.yml -f docker-compose.mlx.yml config > /dev/null
 docker compose -f docker-compose.yml -f docker-compose.mlx.yml up -d --wait
