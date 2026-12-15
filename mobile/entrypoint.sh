@@ -92,10 +92,10 @@ case "$FLAVOR" in
 esac
 
 case "$ARCH" in
-  arm64) TARGET_PLATFORMS="android-arm64" ;;
-  arm32) TARGET_PLATFORMS="android-arm" ;;
-  x86_64) TARGET_PLATFORMS="android-x64" ;;
-  all) TARGET_PLATFORMS="android-arm,android-arm64,android-x64" ;;
+  arm64) TARGET_PLATFORMS="android-arm64"; ANDROID_ABIS="arm64-v8a" ;;
+  arm32) TARGET_PLATFORMS="android-arm"; ANDROID_ABIS="armeabi-v7a" ;;
+  x86_64) TARGET_PLATFORMS="android-x64"; ANDROID_ABIS="x86_64" ;;
+  all) TARGET_PLATFORMS="android-arm,android-arm64,android-x64"; ANDROID_ABIS="armeabi-v7a,arm64-v8a,x86_64" ;;
   *) echo "ERROR: --arch must be arm64, arm32, x86_64, or all (got '$ARCH')." >&2; exit 2 ;;
 esac
 
@@ -164,6 +164,51 @@ if [[ "$LOW_MEM" == "true" ]]; then
   echo "kotlin.compiler.execution.strategy=in-process" >> android/gradle.properties
   echo "systemProp.kotlin.daemon.jvm.options=-Xmx512m,-XX:MaxMetaspaceSize=256m" >> android/gradle.properties
   echo "==> Low-memory mode (<8GiB RAM): Gradle -Xmx${GRADLE_XMX}, Kotlin daemon -Xmx512m, workers=1"
+fi
+
+# Restrict native CMake/NDK compilation across app and library subprojects to requested ABIs.
+# Library plugins (e.g. whisper_flutter_new, opus_flutter_android) otherwise compile all 4 ABIs
+# including unsupported x86 even when --arch arm64 is requested.
+export OMI_ANDROID_ABIS="$ANDROID_ABIS"
+export OMI_LOW_MEM="$LOW_MEM"
+if ! grep -q 'OMI_ANDROID_ABIS' android/build.gradle; then
+  cat >> android/build.gradle <<'EOF'
+
+def omiAbisEnv = System.getenv('OMI_ANDROID_ABIS')
+def omiLowMem = System.getenv('OMI_LOW_MEM') == 'true'
+if (omiAbisEnv != null && !omiAbisEnv.trim().isEmpty()) {
+    def omiTargetAbis = omiAbisEnv.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+    def configureOmiNative = { extension ->
+        extension.defaultConfig.ndk.abiFilters.clear()
+        extension.defaultConfig.ndk.abiFilters.addAll(omiTargetAbis)
+        if (omiLowMem && extension.externalNativeBuild.cmake.path != null) {
+            extension.defaultConfig.externalNativeBuild.cmake.arguments(
+                '-DCMAKE_JOB_POOLS=compile=2',
+                '-DCMAKE_JOB_POOL_COMPILE=compile',
+                '-DCMAKE_JOB_POOL_LINK=compile'
+            )
+        }
+    }
+    allprojects { proj ->
+        proj.plugins.withId('com.android.library') {
+            proj.androidComponents {
+                finalizeDsl { extension ->
+                    configureOmiNative(extension)
+                }
+            }
+        }
+        proj.plugins.withId('com.android.application') {
+            proj.androidComponents {
+                finalizeDsl { extension ->
+                    if (!extension.splits.abi.isEnable) {
+                        configureOmiNative(extension)
+                    }
+                }
+            }
+        }
+    }
+}
+EOF
 fi
 
 PROFILE="local_dev"
@@ -284,10 +329,14 @@ PY
     "-Ptree-shake-icons=true"
   )
 
-  # Split Kotlin/Java/NDK compilation from R8 so KotlinCompileDaemon (~800 MiB) and
-  # Flutter CLI (~200 MiB) are not resident alongside R8 on <8 GiB hosts.
-  echo "==> Pass 1 (low-mem): compiling Kotlin/Java/native libs"
-  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:compile${FLAVOR_CAP}${MODE_CAP}JavaWithJavac" ":app:merge${FLAVOR_CAP}${MODE_CAP}NativeLibs")
+  # Split native CMake/NDK compilation, Kotlin/Java compilation, and R8 into separate
+  # --no-daemon Gradle invocations so clang++/LTO, KotlinCompileDaemon/in-process kotlinc,
+  # and R8 never share host RAM on <8 GiB hosts.
+  echo "==> Pass 0 (low-mem): compiling native CMake/NDK libs"
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:merge${FLAVOR_CAP}${MODE_CAP}NativeLibs")
+
+  echo "==> Pass 1 (low-mem): compiling Kotlin/Java"
+  (cd android && GRADLE_OPTS="-Xmx128m -XX:MaxMetaspaceSize=96m" ./gradlew "${GRADLE_ARGS[@]}" ":app:compile${FLAVOR_CAP}${MODE_CAP}JavaWithJavac")
   for kpid in $(ps -eo pid=,args= | awk '/org\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon/ && !/awk/ {print $1}'); do
     kill "$kpid" 2>/dev/null || true
   done
