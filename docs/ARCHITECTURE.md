@@ -49,6 +49,7 @@ flowchart TD
 - **Backend seams (`patches/backend/`):**
   - `0001-selfhost-seams.patch`: Local storage backend, LLM gateway routing, self-hosted STT/embedding/LID/TTS endpoints, offline sync backfill, and storage purge support.
   - `0002-local-storage-auth-and-proxy.patch`: Fail-closed `/_local/storage` auth (signed URLs + Bearer JWTs) and `X-Forwarded-Proto` HTTPS link rewriting.
+  - `0003-hybrid-bm25-stopwords.patch`: Filters common English stopwords in hybrid BM25 scoring so stopword-only matches do not invert vector relevance in `rrf_rerank`.
 - **Native auth & hardening (`patches/auth/`):**
   - `0001-native-selfhost-auth.patch`: Email/password registration, login, refresh token rotation, and JWT verification stored in Kor/Postgres in place of Firebase Auth.
   - `0002-selfhost-unlimited.patch`: Opt-in `OMI_SELFHOST_UNLIMITED` paywall and free-tier quota bypass.
