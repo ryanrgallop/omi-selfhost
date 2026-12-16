@@ -7,6 +7,7 @@ Usage: omi-build-android --api-url <url> [options]
 
 Options:
   --api-url <url>        Required backend base URL (e.g. https://omi.example.com)
+  --app-name <name>      Launcher app name (default: Self-Host Omi for dev flavor)
   --mode <mode>          release | profile | debug (default: release)
   --flavor <flavor>      dev | prod (default: dev)
   --arch <arch>          arm64 | arm32 | x86_64 | all (default: arm64)
@@ -17,6 +18,7 @@ EOF
 }
 
 API_URL=""
+APP_NAME="${OMI_APP_NAME:-}"
 MODE="release"
 FLAVOR="dev"
 ARCH="arm64"
@@ -28,6 +30,10 @@ while (($#)); do
   case "$1" in
     --api-url)
       API_URL="${2:-}"
+      shift 2
+      ;;
+    --app-name)
+      APP_NAME="${2:-}"
       shift 2
       ;;
     --mode)
@@ -264,6 +270,9 @@ PY
 
 echo "==> Building Android APK (flavor=$FLAVOR mode=$MODE arch=$ARCH api=$API_URL)"
 export OMI_API_BASE_URL="$API_URL"
+if [[ -n "$APP_NAME" ]]; then
+  export OMI_APP_NAME="$APP_NAME"
+fi
 GIT_SHA="$(git -C /src/omi rev-parse --short HEAD 2>/dev/null || echo unknown)"
 DART_DEFINES=(
   "--dart-define=OMI_SELFHOSTED=true"

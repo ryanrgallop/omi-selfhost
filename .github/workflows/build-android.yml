@@ -7,6 +7,11 @@ on:
         description: "Self-hosted Omi backend URL (e.g. https://omi.example.com)"
         required: true
         type: string
+      app_name:
+        description: "Android launcher app name"
+        required: false
+        default: "Self-Host Omi"
+        type: string
       mode:
         description: "Flutter build mode"
         required: true
@@ -65,6 +70,7 @@ jobs:
             -v "/tmp/gradle-cache:/root/.gradle" \
             omi-selfhost-android-builder:ci \
             --api-url "${{ inputs.api_url }}" \
+            --app-name "${{ inputs.app_name }}" \
             --mode "${{ inputs.mode }}" \
             --arch "${{ inputs.arch }}" \
             --gradle-xmx 4096m \

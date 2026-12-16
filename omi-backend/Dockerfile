@@ -70,7 +70,8 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /src/omi/.github/scripts/desktop_release_manifest.py /app/desktop_release_manifest_contract.py
 COPY --from=builder /src/omi/backend/ /app/
 
-RUN python -m compileall -q -j 0 -x '(^|/)tests/' /app && \
+RUN printf '[]\n' > /app/selfhost-releases.json && \
+    python -m compileall -q -j 0 -x '(^|/)tests/' /app && \
     groupadd --system --gid 10001 omi && \
     useradd --system --uid 10001 --gid omi --no-create-home omi && \
     chown -R omi:omi /app

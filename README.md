@@ -227,6 +227,7 @@ See [docs/GPU.md](docs/GPU.md) for `cu126`/`cu128` flavor selection, multi-GPU p
 - **Signup & password management:** Set `OMI_AUTH_ALLOW_SIGNUP=false` after creating your user(s) to close open registration, or set `OMI_AUTH_SINGLE_USER=true` for a single-owner deployment. Signed-in users can rotate passwords via `/v1/auth/change-password`, and operators can reset a locked-out account via `./scripts/reset-password.sh <email>`.
 - **Unlimited self-hosted access (`OMI_SELFHOST_UNLIMITED=true`):** Enabled by default in `docker-compose.yml` so paywall prompts and free-tier quotas are bypassed for self-hosted users.
 - **Authenticated `/_local/storage` & reverse proxy:** `/_local/storage` rejects unsigned requests (`401`/`403`) and serves audio via HMAC-signed URLs (`?exp=...&sig=...`) or owner Bearer JWTs. Put Caddy, Nginx, or Tailscale Serve in front of `127.0.0.1:8000` (`deploy/Caddyfile.example`, `deploy/nginx.conf.example`) and set `OMI_PUBLIC_URL=https://omi.example.com` so rewritten storage links use `https://`. See [docs/REVERSE_PROXY.md](docs/REVERSE_PROXY.md).
+- **Offline firmware release checks by default (`SELFHOST_GITHUB_RELEASES_FILE`):** `docker-compose.yml` points `SELFHOST_GITHUB_RELEASES_FILE` at an empty local snapshot (`/app/selfhost-releases.json`) so pairing a pendant makes zero outbound calls to GitHub. Mount your own local snapshot JSON to serve offline OTA zips, or set `SELFHOST_GITHUB_RELEASES_FILE=""` in `.env` to opt in to live GitHub release checks.
 
 ## Backup, Restore & Upgrade
 
@@ -259,7 +260,7 @@ When bumping a pinned upstream SHA:
 - **Qdrant vector dimension error after changing `EMBED_MODEL` or `EMBED_DIMS`:** Qdrant fixes collection vector dimensions at creation. Either switch `PINECONE_INDEX_NAME` to a new name or recreate the `qdrant_data` volume and re-embed.
 - **Port `8000` already in use:** Set `OMI_BACKEND_PORT=8010` in `.env` and update `OMI_LOCAL_STORAGE_PHONE_HOSTS` accordingly, or move co-located vLLM / oMLX servers to another port (such as `8800`).
 - **Docker build DNS failures on Colima:** Pass `--network=host` to manual `docker build` commands (`docker-compose.yml` and `scripts/build-android.sh` already set this).
-- **Android APK build OOM on `<8 GiB` Docker VMs:** `mobile/entrypoint.sh` automatically detects `<8 GiB` RAM, switches to single-worker mode, and splits Kotlin/Java/NDK compilation from R8 so `KotlinCompileDaemon` does not stay resident during R8. On macOS, allocate at least `6 GiB` to your Docker VM or run `.github/workflows/build-android.yml` on `ubuntu-latest`.
+- **Android APK build OOM or slowness on macOS / `<8 GiB` Docker VMs:** The builder container targets `linux/amd64`. On Apple Silicon Macs, R8 minification under x86_64 emulation can OOM in a `6 GiB` Docker VM. Allocate at least `8 GiB` RAM to your Docker VM, run `.github/workflows/build-android.yml` on `ubuntu-latest`, or build natively with Flutter `3.44.5` (see [mobile/README.md](mobile/README.md)).
 
 ## Features & Limitations (v0.2)
 

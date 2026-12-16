@@ -54,7 +54,7 @@ flowchart TD
   - `0001-native-selfhost-auth.patch`: Email/password registration, login, refresh token rotation, and JWT verification stored in Kor/Postgres in place of Firebase Auth.
   - `0002-selfhost-unlimited.patch`: Opt-in `OMI_SELFHOST_UNLIMITED` paywall and free-tier quota bypass.
   - `0003-auth-hardening.patch`: Fail-closed secret validation, sliding-window auth rate limiting, and `/v1/auth/change-password` + operator reset hooks.
-- **Mobile (`mobile/patches/`):** `0001-selfhost-mobile.patch`, `0002-pin-posthog-android.patch`, and `apply_home_auth.py` for native self-hosted auth, configurable `API_BASE_URL`, and external telemetry/SDK isolation.
+- **Mobile (`mobile/patches/`):** `0001-selfhost-mobile.patch`, `0002-pin-posthog-android.patch`, `0003-selfhost-ux-branding.patch`, and `apply_home_auth.py` for native self-hosted auth, configurable `API_BASE_URL` and `OMI_APP_NAME` (`Self-Host Omi`), self-hosted auth/privacy copy, and external telemetry/SDK isolation.
 
 ### omelas-tech/kor (`services/kor/upstream.env`)
 

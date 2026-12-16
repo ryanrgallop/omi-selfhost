@@ -10,6 +10,7 @@ Usage: ./scripts/build-android.sh --api-url <url> [options]
 
 Options:
   --api-url <url>        Backend base URL (required, e.g. https://omi.example.com)
+  --app-name <name>      Launcher app name (default: Self-Host Omi for dev flavor)
   --mode <mode>          release | profile | debug (default: release)
   --flavor <flavor>      dev | prod (default: dev)
   --arch <arch>          arm64 | arm32 | x86_64 | all (default: arm64)
@@ -23,6 +24,7 @@ EOF
 }
 
 API_URL=""
+APP_NAME="${OMI_APP_NAME:-}"
 MODE="release"
 FLAVOR="dev"
 ARCH="arm64"
@@ -37,6 +39,10 @@ while (($#)); do
   case "$1" in
     --api-url)
       API_URL="${2:-}"
+      shift 2
+      ;;
+    --app-name)
+      APP_NAME="${2:-}"
       shift 2
       ;;
     --mode)
@@ -154,6 +160,9 @@ CMD_ARGS=(
   --arch "$ARCH"
   --out "/out/${OUT_FILE}"
 )
+if [[ -n "$APP_NAME" ]]; then
+  CMD_ARGS+=(--app-name "$APP_NAME")
+fi
 if [[ -n "$GRADLE_XMX" ]]; then
   CMD_ARGS+=(--gradle-xmx "$GRADLE_XMX")
 fi

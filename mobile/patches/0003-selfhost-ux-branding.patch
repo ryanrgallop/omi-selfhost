@@ -1,0 +1,154 @@
+diff --git a/app/android/app/build.gradle b/app/android/app/build.gradle
+index f9f241b..49e09e2 100644
+--- a/app/android/app/build.gradle
++++ b/app/android/app/build.gradle
+@@ -78,12 +78,12 @@ android {
+         prod {
+             dimension "flavor-type"
+             applicationId "com.friend.ios"
+-            resValue "string", "app_name", "Omi"
++            resValue "string", "app_name", (project.findProperty('omiAppName') ?: System.getenv('OMI_APP_NAME') ?: 'Omi').toString()
+         }
+         dev {
+             dimension "flavor-type"
+             applicationId "com.friend.ios.dev"
+-            resValue "string", "app_name", "Omi Dev"
++            resValue "string", "app_name", (project.findProperty('omiAppName') ?: System.getenv('OMI_APP_NAME') ?: 'Self-Host Omi').toString()
+         }
+     }
+ 
+diff --git a/app/lib/pages/onboarding/ai_consent_widget.dart b/app/lib/pages/onboarding/ai_consent_widget.dart
+index ab542ef..dd67d77 100644
+--- a/app/lib/pages/onboarding/ai_consent_widget.dart
++++ b/app/lib/pages/onboarding/ai_consent_widget.dart
+@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
+ 
+ import 'package:provider/provider.dart';
+ 
++import 'package:omi/env/env.dart';
+ import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+ import 'package:omi/providers/auth_provider.dart';
+ import 'package:omi/ui/ui.dart';
+@@ -44,32 +45,45 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
+   @override
+   Widget build(BuildContext context) {
+     final linkStyle = OmiType.footnote.copyWith(color: OmiColors.textPrimary, decoration: TextDecoration.underline);
++    final selfhostServer = (Env.apiBaseUrl ?? '').replaceFirst(RegExp(r'/+$'), '');
+     return OnboardingStep(
+       card: OnboardingCard(
+         crossAxisAlignment: CrossAxisAlignment.start,
+         content: [
+           Semantics(header: true, child: Text(context.l10n.dataAndPrivacy, style: OmiType.title1)),
+           const SizedBox(height: OmiSpacing.md),
+-          Text(context.l10n.consentDataMessage, style: OmiType.subhead.copyWith(height: 1.5)),
+-          const SizedBox(height: OmiSpacing.md),
+-          RichText(
+-            text: TextSpan(
++          if (Env.selfhosted) ...[
++            Text(
++              'Your recordings, transcripts, and memories are stored and processed on your self-hosted server:\n\n$selfhostServer',
++              style: OmiType.subhead.copyWith(height: 1.5),
++            ),
++            const SizedBox(height: OmiSpacing.md),
++            Text(
++              'No account or conversation data is sent to Omi cloud servers. Any external AI provider is only used if you explicitly configure it on your own server.',
+               style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.4),
+-              children: [
+-                TextSpan(text: context.l10n.yourDataIsProtected),
+-                TextSpan(text: context.l10n.privacyPolicy, style: linkStyle, recognizer: _privacyRecognizer),
+-                TextSpan(text: context.l10n.and),
+-                TextSpan(text: context.l10n.termsOfService, style: linkStyle, recognizer: _termsRecognizer),
+-                const TextSpan(text: '.'),
+-              ],
+             ),
+-          ),
++          ] else ...[
++            Text(context.l10n.consentDataMessage, style: OmiType.subhead.copyWith(height: 1.5)),
++            const SizedBox(height: OmiSpacing.md),
++            RichText(
++              text: TextSpan(
++                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.4),
++                children: [
++                  TextSpan(text: context.l10n.yourDataIsProtected),
++                  TextSpan(text: context.l10n.privacyPolicy, style: linkStyle, recognizer: _privacyRecognizer),
++                  TextSpan(text: context.l10n.and),
++                  TextSpan(text: context.l10n.termsOfService, style: linkStyle, recognizer: _termsRecognizer),
++                  const TextSpan(text: '.'),
++                ],
++              ),
++            ),
++          ],
+         ],
+         footer: [
+           const SizedBox(height: OmiSpacing.xl),
+           OmiButton(
+             key: const Key('ai_consent_agree'),
+-            label: context.l10n.agreeAndContinue,
++            label: Env.selfhosted ? 'Continue' : context.l10n.agreeAndContinue,
+             expand: true,
+             onPressed: () {
+               OmiHaptics.selection();
+diff --git a/app/lib/pages/onboarding/auth.dart b/app/lib/pages/onboarding/auth.dart
+index 255f8bb..f8321fc 100644
+--- a/app/lib/pages/onboarding/auth.dart
++++ b/app/lib/pages/onboarding/auth.dart
+@@ -32,6 +32,7 @@ class _AuthComponentState extends State<AuthComponent> {
+   bool _isRegisterMode = false;
+   bool _obscurePassword = true;
+   bool _canRegister = true;
++  bool _hasUsers = true;
+   String? _errorMessage;
+ 
+   @override
+@@ -51,6 +52,7 @@ class _AuthComponentState extends State<AuthComponent> {
+       if (!mounted) return;
+       setState(() {
+         _canRegister = mode.canRegister;
++        _hasUsers = mode.hasUsers;
+         if (!mode.canRegister) {
+           _isRegisterMode = false;
+         } else if (!mode.hasUsers) {
+@@ -147,10 +149,33 @@ class _AuthComponentState extends State<AuthComponent> {
+               SizedBox(key: _buttonsTop, width: double.infinity),
+ 
+               if (provider.isSelfhostAuth) ...[
++                Text(
++                  _isRegisterMode && !_hasUsers
++                      ? 'First-Time Server Setup'
++                      : (_isRegisterMode ? 'Create Local Server Account' : 'Sign In to Your Server'),
++                  style: TextStyle(
++                    color: OmiColors.textPrimary,
++                    fontSize: 16,
++                    fontWeight: FontWeight.w600,
++                    fontFamily: 'Manrope',
++                  ),
++                  textAlign: TextAlign.center,
++                ),
++                const SizedBox(height: 6),
+                 Text(
+                   'Server: ${(Env.apiBaseUrl ?? '').replaceFirst(RegExp(r'/+$'), '')}',
+                   style: TextStyle(
+-                    color: OmiColors.textPrimary.withValues(alpha: 0.7),
++                    color: OmiColors.textPrimary.withValues(alpha: 0.75),
++                    fontSize: 12,
++                    fontFamily: 'Manrope',
++                  ),
++                  textAlign: TextAlign.center,
++                ),
++                const SizedBox(height: 4),
++                Text(
++                  'Local account stored only on your self-hosted server. Nothing is sent to Omi cloud.',
++                  style: TextStyle(
++                    color: OmiColors.textPrimary.withValues(alpha: 0.6),
+                     fontSize: 12,
+                     fontFamily: 'Manrope',
+                   ),
+@@ -223,7 +248,7 @@ class _AuthComponentState extends State<AuthComponent> {
+                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                     ),
+                     child: Text(
+-                      _isRegisterMode ? 'Create Account' : 'Sign In',
++                      _isRegisterMode ? 'Create Local Account' : 'Sign In',
+                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFamily: 'Manrope'),
+                     ),
+                   ),
