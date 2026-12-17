@@ -75,6 +75,7 @@ jobs:
             --arch "${{ inputs.arch }}" \
             --gradle-xmx 4096m \
             --out "/out/omi-selfhost-${{ inputs.mode }}-${{ inputs.arch }}.apk"
+          sudo chown -R "$(id -u):$(id -g)" /tmp/gradle-cache || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
