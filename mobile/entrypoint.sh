@@ -394,18 +394,23 @@ cat "${OUT_PATH}.sha256"
 if [[ "$VERIFY" == "true" ]]; then
   echo "==> Verifying APK with aapt2 dump badging"
   BADGING="$(aapt2 dump badging "$OUT_PATH")"
-  echo "$BADGING" | head -n 5
-  echo "$BADGING" | grep -q "^package: name="
-  echo "$BADGING" | grep -q "^launchable-activity:"
+  head -n 5 <<<"$BADGING"
+  grep -m 1 "^application-label:" <<<"$BADGING" || true
+  grep -q "^package: name=" <<<"$BADGING"
+  grep -q "^launchable-activity:" <<<"$BADGING"
 
   echo "==> Verifying configured API URL in AndroidManifest.xml"
   MANIFEST_TREE="$(aapt2 dump xmltree "$OUT_PATH" --file AndroidManifest.xml)"
-  if ! echo "$MANIFEST_TREE" | grep -q "com.friend.ios.omi_api_base_url"; then
+  if ! grep -q "com.friend.ios.omi_api_base_url" <<<"$MANIFEST_TREE"; then
     echo "ERROR: omi_api_base_url metadata missing from AndroidManifest.xml" >&2
     exit 1
   fi
-  if ! echo "$MANIFEST_TREE" | grep -Fq "$API_URL"; then
+  if ! grep -Fq "$API_URL" <<<"$MANIFEST_TREE"; then
     echo "ERROR: Configured API URL '$API_URL' not found in AndroidManifest.xml" >&2
+    exit 1
+  fi
+  if [[ -n "$APP_NAME" ]] && ! grep -Fq "application-label:'${APP_NAME}'" <<<"$BADGING"; then
+    echo "ERROR: Expected application-label:'${APP_NAME}' not found in APK badging" >&2
     exit 1
   fi
   echo "Verified API URL in manifest: $API_URL"
